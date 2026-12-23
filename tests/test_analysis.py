@@ -1,0 +1,109 @@
+import numpy as np
+import pandas as pd
+import pytest
+
+from ml_data_doctor.contracts import load_contract, propose, validate
+from ml_data_doctor.drift import compare
+from ml_data_doctor.evaluation import Experiment, evaluate
+from ml_data_doctor.preprocessing.engine import Plan, Settings, split
+from ml_data_doctor.profiler.advanced import anomaly_count
+from ml_data_doctor.profiler.upload import read_upload
+from ml_data_doctor.validation.compare import assess
+
+
+def dataset():
+    return pd.DataFrame(
+        dict(x=range(80), color=["A", "A", "B", "B"] * 20, y=[0, 1] * 40)
+    )
+
+
+@pytest.mark.parametrize("task", ["classification", "regression"])
+@pytest.mark.parametrize("model", ["linear", "tree", "dummy", "forest"])
+def test_experiment(task, model):
+    df = dataset()
+    cfg = Settings(task=task, target="y", holdout=0.2)
+    train, _ = split(df, cfg)
+    results = evaluate(
+        train,
+        cfg,
+        Plan(steps=[dict(action="scale", column="x")]),
+        Experiment(model=model, folds=2),
+    )["results"]
+    assert len(results) == 3
+    assert all(sum(f["validation"] for f in r["folds"]) == 64 for r in results)
+    assert all(
+        r["summary"]["accuracy" if task == "classification" else "rmse"]["n"] == 2
+        for r in results
+    )
+
+
+@pytest.mark.parametrize("role", ["time", "group"])
+def test_partition(role):
+    df = dataset().assign(day=pd.date_range("2025-01-01", periods=80).astype(str))
+    cfg = Settings(task="regression", target="y", holdout=0.2, **{role: "day"})
+    train, test = split(df, cfg)
+    assert not set(train.day) & set(test.day)
+    if role == "time":
+        assert train.day.max() < test.day.min()
+    assert (
+        len(evaluate(train, cfg, Plan(steps=[]), Experiment(model="tree"))["results"])
+        == 3
+    )
+
+
+def test_scores():
+    d = dataset()
+    cfg = Settings(task="classification", target="y", unavailable=("color",))
+    r = assess(d, None, cfg)
+    scores = r["readiness"]
+    assert scores["status"].startswith("Blocked")
+    assert scores["categories"] == dict(
+        completeness=100,
+        uniqueness=100,
+        usability=50,
+        sample=100,
+        redundancy=100,
+        leakage=75,
+        target=100,
+    )
+    assert scores["deductions"]["usability"] == 50
+    assert assess(d, None, Settings())["readiness"]["score"] is None
+    assert r["columns"][0]["stats"]["variance"] == pytest.approx(np.var(d.x, ddof=1))
+    with pytest.raises(ValueError):
+        assess(d, None, Settings(weights={"bad": 0}))
+
+
+def test_drift():
+    a = dataset()
+    same = compare(a, a)
+    assert all(f["psi"] == 0 for f in same["features"])
+    result = compare(a, a.assign(x=a.x + 100, color="C", special=True))
+    assert result["added"] == ["special"]
+    assert result["features"][0]["wasserstein"] == pytest.approx(100)
+    assert result["features"][1]["newCategories"] == 1
+    assert result["review"] == 2
+    assert compare(a, a.iloc[:2])["features"][0]["status"] == "insufficient"
+
+
+def test_contract():
+    df = dataset()
+    assert validate(df, propose(df))["valid"]
+    contract = load_contract(
+        "columns: {x: {kind: number, minimum: 3, maximum: 5, lessThan: y}, y: {kind: number, unique: true}, color: {kind: text, allowed: [A], format: letters}, day: {kind: date}}"
+    )
+    assert len(validate(df, contract)["violations"]) == 6
+    assert (
+        validate(df.assign(day="bad"), contract)["violations"][-1]["rule"]
+        == "invalid date"
+    )
+    with pytest.raises(ValueError):
+        load_contract("x: &x 1")
+
+
+def test_formats():
+    df = dataset()
+    assert read_upload(df.to_parquet(index=False), ".parquet").shape == df.shape
+    for method in ("z", "mad", "lof", "isolation"):
+        assert anomaly_count(df.x, method, 3.5) is not None
+        assert anomaly_count(df.y, method, 3.5) is None
+    assert anomaly_count(pd.Series([0, 0, 0, 0, 1, 2]), "mad", 3.5) is None
