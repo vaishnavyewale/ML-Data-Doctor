@@ -3,8 +3,10 @@
 import pandas as pd
 
 from ..preprocessing.engine import Settings
+from ..profiler.advanced import augment
 from ..profiler.report import profile
 from ..recommendations.rules import finding
+from .readiness import assess_readiness
 
 
 def assess(train: pd.DataFrame, test: pd.DataFrame | None, cfg: Settings) -> dict:
@@ -20,4 +22,6 @@ def assess(train: pd.DataFrame, test: pd.DataFrame | None, cfg: Settings) -> dic
         )
         if count:
             report["issues"].append(finding("split overlap", count))
+    augment(train, report, cfg)
+    report["readiness"] = assess_readiness(report, train, test, cfg)
     return report

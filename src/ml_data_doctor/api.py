@@ -218,7 +218,17 @@ def export(
             raise HTTPException(409, "Apply a preview first.")
         _, plan, after, train, test, model = ws.applied
         files = {
-            "config.json": dict(settings=ws.cfg.model_dump(), **plan.model_dump()),
+            "config.json": dict(
+                settings=ws.cfg.model_dump(),
+                steps=[
+                    {
+                        "action": o.action,
+                        "column": o.column,
+                        **({"value": o.value} if o.value else {}),
+                    }
+                    for o in plan.steps
+                ],
+            ),
             "report.json": dict(
                 before=ws.before,
                 after=after,

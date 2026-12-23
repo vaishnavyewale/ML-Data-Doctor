@@ -43,3 +43,13 @@ config.json
 history.json
 report.json
 after.json
+.doctor/
+.coverage.*
+coverage.xml
+.mypy_cache/
+*.sqlite*
+*.parquet
+*.pdf
+*.db
+*.zip
+*.tsbuildinfo

@@ -1,5 +1,3 @@
-import json
-
 import numpy as np
 import pandas as pd
 
@@ -45,5 +43,8 @@ def profile(df: pd.DataFrame, target: str | None = None, task: str = "explore") 
         duplicates=dup,
         score=round(100 * (1 - missing / df.size) * (1 - dup / len(df)), 2),
         issues=detect(df, target, task),
-        sample=json.loads(df.head(10).to_json(orient="values")),
+        sample=df.head(10)
+        .astype(object)
+        .where(df.head(10).notna(), None)
+        .values.tolist(),
     )

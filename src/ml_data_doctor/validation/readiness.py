@@ -1,0 +1,182 @@
+"""Traceable diagnostic scores. No predictive claims."""
+
+import math
+
+import pandas as pd
+
+
+def leakage(train, test, cfg):
+    risks = []
+
+    def add(c, status, reason):
+        risks.append(dict(column=c, status=status, reason=reason))
+
+    if not cfg.target:
+        return [
+            dict(
+                column=None,
+                status="unknown",
+                reason="Select an outcome to assess leakage.",
+            )
+        ]
+    y = train[cfg.target]
+    for c in train:
+        if c == cfg.target:
+            continue
+        x = train[c]
+        if c in cfg.unavailable:
+            add(c, "confirmed", "Declared unavailable at prediction time.")
+        elif x.eq(y).fillna(False).all():
+            add(c, "suspected", "Exact outcome match. Confirm provenance.")
+        elif (
+            1 < x.nunique() <= min(30, len(train) // 3)
+            and train.groupby(c, dropna=False)[cfg.target].nunique().max() == 1
+        ):
+            add(
+                c,
+                "suspected",
+                "Every observed level maps to one outcome. Review target derivation.",
+            )
+        elif (
+            pd.api.types.is_numeric_dtype(x)
+            and pd.api.types.is_numeric_dtype(y)
+            and x.nunique() > 1
+            and y.nunique() > 1
+            and abs(x.corr(y)) > 0.99
+        ):
+            add(
+                c,
+                "potential",
+                "Very strong linear association. Check measurement time.",
+            )
+        elif any(v in c.lower() for v in ["outcome", "after_", "future_", "post_"]):
+            add(c, "potential", "Name suggests post-event measurement.")
+    if (
+        test is not None
+        and cfg.group in train
+        and set(train[cfg.group]) & set(test[cfg.group])
+    ):
+        add(cfg.group, "confirmed", "Shared split groups.")
+    if (
+        test is not None
+        and cfg.time in train
+        and pd.to_datetime(train[cfg.time], utc=True).max()
+        >= pd.to_datetime(test[cfg.time], utc=True).min()
+    ):
+        add(cfg.time, "confirmed", "Time boundaries overlap.")
+    if not cfg.unavailable:
+        add(
+            None,
+            "unknown",
+            "Confirm prediction-time availability and upstream selection, encoding and resampling.",
+        )
+    return risks
+
+
+def assess_readiness(report, train, test, cfg):
+    risks = leakage(train, test, cfg)
+    blockers = [r["reason"] for r in risks if r["status"] == "confirmed"]
+    issues = report["issues"]
+    for i, item in enumerate(issues):
+        kind = item["kind"]
+        if kind in {
+            "target missing",
+            "single class",
+            "invalid regression",
+            "target copy",
+            "split overlap",
+        }:
+            blockers.append(kind)
+        n = item["count"]
+        total = report["heldOut"] if kind == "split overlap" else len(train)
+        rows = (
+            None
+            if kind in ("high cardinality", "inconsistent labels", "high correlation")
+            else n
+        )
+        item.update(
+            id=f"I{i + 1}",
+            severity="blocking" if kind in blockers else "review",
+            columns=[item["column"]] if item["column"] else [],
+            affectedRows=rows,
+            percent=100 * rows / total if rows is not None and total else None,
+            method=kind,
+            evidence=f"{n} observed ? {kind}",
+            approval=True,
+            confidence="heuristic",
+            precondition="Verify semantics and ordering before preview.",
+            alternatives=["Keep unchanged", "Review source"],
+            impact="Recompute training profile and compare before approval."
+            if item["action"]
+            else "Manual investigation",
+        )
+    features = [c for c in report["columns"] if c["name"] != cfg.target]
+    bad = [c for c in features if c["unique"] < 2 or not c["numeric"]]
+    labels = train[cfg.target].value_counts() if cfg.target else None
+    if cfg.target and (not features or len(labels) < 2):
+        blockers.append("No varying target or usable feature set")
+    categories = dict(
+        completeness=100 - report["missingPercent"],
+        uniqueness=100 * report["uniqueRows"] / len(train),
+        usability=100 * (1 - len(bad) / max(len(features), 1)),
+        sample=min(100, 100 * len(train) / max(30, 5 * len(features))),
+        redundancy=max(
+            0,
+            100
+            - 10
+            * sum(
+                i["kind"] in ("duplicate column", "high correlation") for i in issues
+            ),
+        ),
+        leakage=None
+        if not cfg.target
+        else max(0, 100 - 25 * sum(r["status"] != "unknown" for r in risks)),
+        target=None
+        if labels is None
+        else (
+            0
+            if len(labels) < 2
+            else 100
+            if cfg.task == "regression"
+            else min(100, 100 * labels.min() / 5)
+        ),
+    )
+    if set(cfg.weights) - set(categories) or any(
+        not math.isfinite(v) or not 0 < v <= 100 for v in cfg.weights.values()
+    ):
+        raise ValueError("Use positive category weights up to 100.")
+    weights = {
+        k: cfg.weights.get(k, 1.0) for k, v in categories.items() if v is not None
+    }
+    score = sum(weights[k] * categories[k] for k in weights) / sum(weights.values())
+    status = (
+        "Blocked by critical issues"
+        if blockers
+        else "Insufficient information"
+        if not cfg.target
+        else "Requires preprocessing"
+        if bad or report["missing"]
+        else "Requires review"
+        if issues or score < 90 or risks
+        else "Ready for baseline experimentation"
+    )
+    return dict(
+        status=status,
+        score=round(score, 2) if cfg.target else None,
+        heuristic=True,
+        categories=categories,
+        weights=weights,
+        deductions={k: 100 - v for k, v in categories.items() if v is not None},
+        blockers=blockers,
+        risks=risks,
+        classes=labels.head(30).to_dict() if cfg.task == "classification" else None,
+        strategy="chronological"
+        if cfg.time
+        else "group"
+        if cfg.group
+        else "stratified"
+        if cfg.task == "classification"
+        else "random"
+        if cfg.holdout
+        else "exploration",
+    )

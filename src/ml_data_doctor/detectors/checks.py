@@ -49,7 +49,11 @@ def detect(df: pd.DataFrame, target: str | None, task: str) -> list[dict]:
             low, high = fences(valid)
             count = ((valid < low) | (valid > high)).sum()
             if count:
-                flag("outliers", count, "clip")
+                flag(
+                    "outliers",
+                    count,
+                    "clip" if k > 2 and high > low and len(valid) >= 5 else None,
+                )
         else:
             labels = valid.astype("string")
             merged = k - labels.str.strip().str.casefold().nunique()
