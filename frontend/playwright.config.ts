@@ -1,10 +1,11 @@
-import { tmpdir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
 import { defineConfig } from "@playwright/test";
 export default defineConfig({
   testMatch: "**/*.spec.ts",
   workers: 1,
+  outputDir: join(tmpdir(), "doctor-tests-" + randomUUID()),
   timeout: 60000,
   use: { baseURL: "http://127.0.0.1:8123" },
   webServer: {
@@ -20,7 +21,7 @@ export default defineConfig({
     },
     command:
       (process.platform === "win32"
-        ? ".venv\\Scripts\\python.exe"
+        ? '"' + join(homedir(), ".venvs", "ml-data-doctor", "Scripts", "python.exe") + '"'
         : ".venv/bin/python") +
       " -m uvicorn ml_data_doctor.api:app --app-dir src --port 8123 --no-access-log",
     url: "http://127.0.0.1:8123/api/info",

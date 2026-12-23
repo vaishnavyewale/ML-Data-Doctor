@@ -105,9 +105,16 @@ def scores(y, p, model, x, cls):
 
 
 def candidate(a, b, cfg, mode, plan):
-    if mode == "selected":
-        a, b, _ = execute(a, b, cfg, plan)
     excluded = [cfg.target, *cfg.identifiers, *cfg.unavailable, cfg.group, cfg.time]
+    if mode == "selected":
+        if any(
+            op.column and op.column in excluded and op.action != "drop"
+            for op in plan.steps
+        ):
+            raise ValueError(
+                "Cannot derive features from excluded columns during evaluation."
+            )
+        a, b, _ = execute(a, b, cfg, plan)
     x, z = [d.drop(columns=[c for c in excluded if c in d]) for d in (a, b)]
     if not len(x.columns):
         raise ValueError("No features remain for evaluation.")

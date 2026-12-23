@@ -4,11 +4,13 @@ import os
 import subprocess
 import sys
 import time
+from pathlib import Path
 from zipfile import ZipFile
 
 import pandas as pd
 import pytest
 from fastapi.testclient import TestClient
+from pypdf import PdfReader
 
 from ml_data_doctor import database, jobs, operations, storage
 from ml_data_doctor.api import app
@@ -120,7 +122,22 @@ def test_roundtrip(client, tmp_path):
     )
     assert len(c.get("/api/events").json()) >= 5
     for kind in ["quality", "evaluation", "drift", "readiness"]:
-        assert c.get("/api/export/" + kind).content.startswith(b"%PDF")
+        payload = c.get("/api/export/" + kind).raise_for_status().content
+        assert payload.startswith(b"%PDF")
+        pages = PdfReader(io.BytesIO(payload), strict=True).pages
+        marker = {
+            "evaluation": "Fold mean accuracy",
+            "quality": "Quality score",
+            "drift": "Population stability",
+            "readiness": "Heuristic readiness",
+        }[kind]
+        assert marker in pages[0].extract_text()
+        assert b"210 8 re f" in pages[0].get_contents().get_data()
+        for i, page in enumerate(pages, 1):
+            assert f"Page {i}" in page.extract_text()
+        if dest := os.getenv("DOCTOR_SAMPLE_DIR"):
+            with (Path(dest) / (kind + ".pdf")).open("xb") as out:
+                out.write(payload)
     for kind in ["parquet", "excel", "yaml", "contract", "schema", "python", "test"]:
         assert c.get("/api/export/" + kind).status_code == 200
     source = tmp_path / "raw.csv"
@@ -208,3 +225,17 @@ def test_migration(tmp_path):
         subprocess.run(
             [sys.executable, "-m", "alembic", *args], env=env, check=True, timeout=45
         )
+
+
+@pytest.mark.parametrize("role", ["identifiers", "group", "time", "unavailable"])
+def test_excluded_derivatives(role):
+    from ml_data_doctor.evaluation import candidate
+    from ml_data_doctor.preprocessing.engine import Plan, Settings
+
+    cfg = Settings(
+        **CFG, **{role: ["city"] if role in ("identifiers", "unavailable") else "city"}
+    )
+    frame = pd.read_csv(io.BytesIO(DATA))
+    plan = Plan(steps=[{"action": "onehot", "column": "city"}])
+    with pytest.raises(ValueError, match="excluded columns"):
+        candidate(frame.iloc[:60], frame.iloc[60:], cfg, "selected", plan)
