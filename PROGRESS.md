@@ -21,3 +21,9 @@
 - Added replay into new directories, resource limits, local container recipe and synthetic benchmark. Measured 0.045 / 0.049 / 0.162 s for 1k / 10k / 50k rows in one in-memory run before final loader changes.
 - No Docker or Ollama executable found. The local model adapter is mock-tested only.
 - Current work is documentation, final checks and GitHub publication.
+
+## Release checklist
+- Completed all seven guides, README and changelog. Checked 36 relative documentation links with no missing destinations.
+- Final Ruff check, 23 pytest cases, TypeScript and Vite production build, and 2 Playwright browser scenarios passed.
+- Local application ready. Current milestone is GitHub verification followed by interactive teaching. Compare git rev-parse HEAD with git ls-remote origin refs/heads/main to check publication.
+- Remaining optional work includes live Ollama and container verification, labeled quality evaluation, persistent storage and group-aware splitting. No public deployment requested.
