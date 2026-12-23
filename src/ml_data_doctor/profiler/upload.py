@@ -60,7 +60,7 @@ def read_upload(raw: bytes, extension: str) -> pd.DataFrame:
         with TemporaryDirectory() as folder:
             path = Path(folder) / ("source" + extension)
             path.write_bytes(raw)
-            frame = load_dataset(path)
+            frame = load_dataset(path, preserve_text=True)
     except Exception as exc:
         raise ValueError(
             "Check headers, row widths, limits and file format. Use UTF-8 CSV or a readable XLSX first sheet."
@@ -71,11 +71,20 @@ def read_upload(raw: bytes, extension: str) -> pd.DataFrame:
     if not frame.columns.is_unique or any(len(c) > 150 for c in frame):
         raise ValueError("Use distinct headers up to 150 characters.")
     for name, s in frame.items():
-        if pd.api.types.is_numeric_dtype(s) and not pd.api.types.is_bool_dtype(s):
+        # Preserve identifier-like strings and avoid rounding long integers.
+        valid = s.dropna()
+        if valid.empty or valid.str.match(r"^[+-]?(0\d|\d{16,}$)").any():
+            continue
+        parsed = pd.to_numeric(s, errors="coerce")
+        if parsed.notna().sum() == len(valid):
+            frame[name] = parsed.astype(
+                "float64" if s.isna().any() or parsed.dtype.kind == "f" else "int64"
+            )
+            s = frame[name]
             if (s.dropna().abs() > 1e100).any():
                 raise ValueError("Numeric magnitude exceeds limit.")
         else:
-            frame[name] = s.astype("str").astype("string")
+            frame[name] = s.astype("string")
     if frame.memory_usage(deep=True).sum() > 40000000:
         raise ValueError("Dataset exceeds memory budget.")
     return frame

@@ -15,3 +15,9 @@
 - React, TypeScript and Tailwind build passed. Inspected Chromium screenshots at desktop and mobile widths.
 - Both browser workflows passed after correcting expected median to 32 following deduplication.
 - Current work is preserving identifiers, replay and extra regression tests. Docker CLI is unavailable. Documentation and publication remain.
+
+## Validation milestone
+- 23 Python tests and 2 Chromium tests passed. TypeScript/Vite build and pip check passed.
+- Added replay into new directories, resource limits, local container recipe and synthetic benchmark. Measured 0.045 / 0.049 / 0.162 s for 1k / 10k / 50k rows in one in-memory run before final loader changes.
+- No Docker or Ollama executable found. The local model adapter is mock-tested only.
+- Current work is documentation, final checks and GitHub publication.

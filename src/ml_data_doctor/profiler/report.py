@@ -13,7 +13,10 @@ def describe(s: pd.Series) -> dict:
     stats = {}
     if numeric and len(x):
         stats = {k: float(v) for k, v in x.describe().items() if pd.notna(v)}
-        counts, edges = np.histogram(x.astype(float), bins=min(10, x.nunique()))
+        if x.min() == x.max():
+            counts, edges = [len(x)], [x.min(), x.max()]
+        else:
+            counts, edges = np.histogram(x.astype(float), bins=min(10, x.nunique()))
         bins = [
             [f"{a:.4g} – {b:.4g}", int(c)] for a, b, c in zip(edges, edges[1:], counts)
         ]

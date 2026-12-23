@@ -38,3 +38,8 @@ reports/*
 *.csv
 *.xlsx
 !.env.example
+doctor.zip
+config.json
+history.json
+report.json
+after.json

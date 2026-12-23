@@ -1,0 +1,14 @@
+**
+!requirements.txt
+!src/
+!src/**/*.py
+!frontend/
+!frontend/*.ts
+!frontend/*.tsx
+!frontend/*.json
+!frontend/*.css
+!frontend/index.html
+frontend/node_modules
+frontend/dist
+frontend/test-results
+**/__pycache__
