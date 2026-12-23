@@ -193,7 +193,18 @@ def infer(train: pd.DataFrame, test: pd.DataFrame | None, keep=()) -> tuple:
         for part in (a, b):
             if part is None:
                 continue
-            nums = pd.to_numeric(part[c], errors="coerce")
+            if (
+                part is not a
+                and part[c]
+                .dropna()
+                .astype("string")
+                .str.match(r"^[+-]?(0\d|\d{16,}$)")
+                .any()
+            ):
+                raise ValueError(
+                    "Holdout contains possible identifiers. Keep this column as text."
+                )
+            nums = parsed if part is a else pd.to_numeric(part[c], errors="coerce")
             if (
                 nums.isna().sum() != part[c].isna().sum()
                 or (nums.dropna().abs() > 1e100).any()

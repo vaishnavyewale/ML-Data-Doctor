@@ -28,8 +28,8 @@ jobs:
       - run: |
           python -m pip install -r requirements-dev.lock
           python -m pip check
-          ruff check src tests scripts
-          ruff format --check src tests scripts
+          ruff check src tests scripts benchmarks
+          ruff format --check src tests scripts benchmarks
           mypy --ignore-missing-imports --follow-imports=silent src/ml_data_doctor
       - run: pytest -q --cov=ml_data_doctor --cov-report=term --cov-report=xml --cov-fail-under=85
       - uses: actions/upload-artifact@v4

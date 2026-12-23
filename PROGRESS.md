@@ -1,5 +1,16 @@
-# Development checkpoint · 23 December 2026
+# Development checkpoint
 
+## Current state
+
+Roadmap step 6, local performance milestone. Branch main, last infrastructure commit 454bb28. Use git log -1 --oneline for the latest checkpoint. The development pause is lifted. The older notes below are historical. Use the external Python interpreter at $HOME/.venvs/ml-data-doctor/Scripts/python.exe. Preserve the original .venv. Dependency and environment changes require explicit approval.
+
+- Completed local work includes reproducible stage timings, independent detector measurement and isolated FastAPI and thread queue timings. See benchmarks/, scripts/benchmark.ps1, tests/test_benchmark.py and docs/PERFORMANCE.md. Training conversions are reused and identifier-like holdout values fail explicitly in profiler/upload.py, covered by tests/test_inference.py.
+- Full regression run on the working tree including pending UI changes passed 66 backend tests (88.88% statements), 1 frontend component test and 3 Chromium workflows. Production build, mypy, Ruff lint and formatting passed. Frontend lint exited successfully with 28 informational diagnostics.
+- PDF stability checked with test_reports and test_platform::test_roundtrip. Both passed. They cover pagination, report headers, chart drawing commands, ZIP refitting and replay.
+- Windows execution policy blocked the .ps1 wrapper. Run the direct Python commands in README.md. Restricted event-loop initialization stalled two benchmark attempts. Both were stopped. Approved local execution succeeded. The benchmark now has a per-size watchdog.
+- Next run a disposable Compose stack with PostgreSQL migrations, Redis/RQ smoke tests, private storage and monitoring checks per docs/DEPLOYMENT.md. Docker is unavailable here. Remote CI, operational recovery and broader production validation remain open. No deployment.
+
+## Historical checkpoint at 4aca0db
 ## State and scope
 Paused by owner during phase 15 browser integration and phase 18 dependency review. Branch main. Last implementation commit 609b5d3. Baseline and last fetched origin/main 910c5c2. No push or deployment in this session. Run git log -1 --oneline for the checkpoint commit. Keep all pending edits. The expanded application is not cleared for production.
 
