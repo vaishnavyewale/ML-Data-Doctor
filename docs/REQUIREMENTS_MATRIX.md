@@ -4,7 +4,7 @@ Status covers each whole phase. Listed test evidence applies only to exercised p
 |ID|Requirement|Status|Implementation and docs|Verification|Remaining limitations|
 |---|---|---|---|---|---|
 |00–01|Preserve work and audit|Verified|INITIAL_AUDIT.md, IMPLEMENTATION_PLAN.md|Clean 910c5c2 baseline, 23 pytest and 2 Playwright passed|Local scope|
-|02|Modular architecture|In progress|ARCHITECTURE_DECISIONS.md, api.py, library.py, database.py|Local HTTP journeys passed|Compose runtime and route separation pending|
+|02|Modular architecture|In progress|ARCHITECTURE_DECISIONS.md, api.py, library.py, database.py|Local HTTP journeys passed|Route separation pending|
 |03|Ingestion, storage, search|In progress|profiler/upload.py, storage.py, accounts.py|test_integrity, test_analysis, test_platform|Resource enforcement and remote adapter verification|
 |04–05|Profiles and detection|In progress|profiler/advanced.py, detectors/checks.py|test_analysis, test_engine|Semantic types, richer evidence and detector coverage|
 |06–07|Readiness and leakage|In progress|validation/, preprocessing/engine.py|test_analysis, test_integrity|Upstream provenance, more scoring and temporal tests|
@@ -15,14 +15,15 @@ Status covers each whole phase. Listed test evidence applies only to exercised p
 |13|Drift|In progress|drift.py|Synthetic changes and browser drift|Scheduled checks and saved summaries|
 |14|Contracts|In progress|contracts.py|test_analysis, test_platform CLI and API|Contract history UX and additional validation|
 |15|Dashboard|In progress|frontend/main.tsx, Lab.tsx, Library.tsx|3 Chromium scenarios and component test|Accessibility, visual refinements, other browsers|
-|16|Users, SQL, migration|In progress|accounts.py, database.py, migrations/|SQLite migration, ownership and conflict tests|PostgreSQL, S3 and retention review|
-|17|Jobs|In progress|jobs.py|Local completion, failure and cancellation|Redis/RQ, retry, hard cancellation and exports|
+|16|Users, SQL, migration|In progress|accounts.py, database.py, migrations/|SQLite migration, ownership and conflict tests|S3 and retention review|
+|17|Jobs|In progress|jobs.py|Local completion, failure and cancellation|Retry, hard cancellation and exports|
 |18|Defensive controls|In progress|api.py, storage.py, accounts.py|test_safety, test_platform, dependency audit|Review production isolation after local audits|
-|19|Operations|In progress|operations.py|Local health and metrics tests, local queue timing|Live dashboards, distributed worker metrics and recovery drills|
+|19|Operations|In progress|operations.py|Local health and metrics tests, local queue timing|Worker histogram aggregation and recovery drills|
 |20|Performance and scalability|In progress|docs/PERFORMANCE.md|Local measurements below|Network, concurrency and real services remain open|
 |20a|Bounded local benchmarks|Verified|benchmarks/measure.py, benchmarks/local_api.py, scripts/benchmark.ps1, PERFORMANCE.md|tests/test_benchmark.py passed. Mixed 1k/10k/100k, categorical and numeric 1k, local API and queue|No network load or service timings. Million-row inputs exceed the configured budget|
 |21|Tests|In progress|tests/, frontend/*.spec.ts, summary.test.tsx|66 pytest, 88.88% statement coverage including benchmark tests|Concurrent and infrastructure checks|
-|22|Compose and scripts|In progress|Dockerfile, compose.yaml, scripts/|YAML parsed, Python benchmark entry point exercised|Docker unavailable. PowerShell script execution restricted|
+|22|Compose and scripts|In progress|Dockerfile, compose.yaml, scripts/|Build and restart test passed, see 22a|PowerShell script execution restricted|
+|22a|Single-host infrastructure integration|Verified|compose.yaml, Dockerfile, scripts/stack_smoke.py, DEPLOYMENT.md|PostgreSQL migration and persisted version, queued Redis job, RQ profiling and preprocessing, HTTP 503 and recovery, CSV, PDF, Grafana and Prometheus|One worker, local volume, graceful restart only|
 |23|CI and gated deployment|In progress|.github/workflows/verify.yml|Local checks, YAML parsing|Remote runs and deployment gate unverified|
 |24–26|Repository and learning documentation|In progress|Existing README and docs, this matrix|Baseline guides only|Synchronize expanded scope and chapters|
 |27|GitHub|In progress|main, local commits|Fetch matched baseline|Publication pending release review|

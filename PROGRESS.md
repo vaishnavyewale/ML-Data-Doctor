@@ -2,13 +2,13 @@
 
 ## Current state
 
-Roadmap step 6, local performance milestone. Branch main, last infrastructure commit 454bb28. Use git log -1 --oneline for the latest checkpoint. The development pause is lifted. The older notes below are historical. Use the external Python interpreter at $HOME/.venvs/ml-data-doctor/Scripts/python.exe. Preserve the original .venv. Dependency and environment changes require explicit approval.
+Roadmap step 6, local infrastructure integration complete. Branch main, resumed from 1a9d6a2. Use git log -1 --oneline for the latest checkpoint. The development pause is lifted. The older notes below are historical. Use the external Python interpreter at $HOME/.venvs/ml-data-doctor/Scripts/python.exe. Preserve the original .venv. Dependency and environment changes require explicit approval.
 
 - Completed local work includes reproducible stage timings, independent detector measurement and isolated FastAPI and thread queue timings. See benchmarks/, scripts/benchmark.ps1, tests/test_benchmark.py and docs/PERFORMANCE.md. Training conversions are reused and identifier-like holdout values fail explicitly in profiler/upload.py, covered by tests/test_inference.py.
 - Full regression run on the working tree including pending UI changes passed 66 backend tests (88.88% statements), 1 frontend component test and 3 Chromium workflows. Production build, mypy, Ruff lint and formatting passed. Frontend lint exited successfully with 28 informational diagnostics.
 - PDF stability checked with test_reports and test_platform::test_roundtrip. Both passed. They cover pagination, report headers, chart drawing commands, ZIP refitting and replay.
 - Windows execution policy blocked the .ps1 wrapper. Run the direct Python commands in README.md. Restricted event-loop initialization stalled two benchmark attempts. Both were stopped. Approved local execution succeeded. The benchmark now has a per-size watchdog.
-- Next run a disposable Compose stack with PostgreSQL migrations, Redis/RQ smoke tests, private storage and monitoring checks per docs/DEPLOYMENT.md. Docker is unavailable here. Remote CI, operational recovery and broader production validation remain open. No deployment.
+- Compose config, build, Alembic migration and schema check, container pip check, registered account, approval and version replay passed. A queued job survived a graceful Redis and PostgreSQL restart. RQ completed profile and preprocessing jobs. CSV and PDF checks passed. Grafana returned six panels and a live Prometheus target. See docs/DEPLOYMENT.md and scripts/stack_smoke.py. Two restart runs passed. Final cleanup left two synthetic accounts, zero datasets, zero jobs and zero source blobs. Verification containers were shut down with five named volumes preserved. The verification workflow includes the restart test. Next verify backup restoration and interrupted job recovery. External object storage and remote CI remain unverified. No push or public deployment.
 
 ## Historical checkpoint at 4aca0db
 ## State and scope

@@ -47,6 +47,8 @@ jobs:
           npm audit
       - run: pip-audit --local
   services:
+    env:
+      COMPOSE_PROJECT_NAME: doctorverifyci
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
@@ -59,7 +61,9 @@ jobs:
           docker compose --profile monitoring config --quiet
           docker compose up --build --wait --wait-timeout 240
           docker compose exec -T app python -m alembic check
-          python3 scripts/stack_smoke.py
+          docker compose exec -T app python -m pip check
+          docker compose exec -T queue redis-cli ping | grep -x PONG
+          python3 scripts/stack_smoke.py --restart
           curl -fsS http://127.0.0.1:8000/metrics | grep doctor_worker_available
       - if: always()
         run: docker compose down

@@ -91,7 +91,7 @@ The [performance report](docs/PERFORMANCE.md) includes measured CPU timings thro
 - Defaults are 5 MiB, 50,000 rows, 100 columns and 500,000 input cells. Up to 150 transformed features and 1.5 million transformed feature cells. Workbook archive expansion is limited to 20 MB. Excel formatting and formulas are not preserved. Use values, not formulas. Empty fields are missing. Literal NA and NULL are text. Numeric inference can change notation and precision. Check parsed identifiers.
 - CSV and Excel exports prefix formula-like text with an apostrophe. Import untrusted fields as text with formula evaluation disabled. Reports and model artifacts can reveal sensitive information.
 - Set `$env:DOCTOR_TTL="1800"` or `$env:DOCTOR_MAX_BYTES="5242880"` before startup. See [.env.example](.env.example) for variable names. No automatic .env loading. To enable optional explanations, set DOCTOR_MODEL to an already installed model name on a trusted local-only Ollama server at 127.0.0.1 port 11434. Only questions and aggregate counts are sent. Do not include private values in questions.
-- See the [Compose guide](docs/DEPLOYMENT.md) for the separate PostgreSQL and RQ configuration. Container operation is unverified locally.
+- See the [Compose guide](docs/DEPLOYMENT.md) for the separate PostgreSQL and RQ configuration. The isolated local stack passed migration, queue persistence, worker processing, monitoring and export checks. See the [restart test](docs/DEPLOYMENT.md#disposable-integration-check-on-windows).
 
 Next priorities include service integration, recovery drills, a labeled recommendation benchmark and broader browser testing.
 
