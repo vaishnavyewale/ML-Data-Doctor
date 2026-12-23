@@ -64,7 +64,7 @@ def leakage(train, test, cfg):
         >= pd.to_datetime(test[cfg.time], utc=True).min()
     ):
         add(cfg.time, "confirmed", "Time boundaries overlap.")
-    if not cfg.unavailable:
+    if not cfg.availability_confirmed:
         add(
             None,
             "unknown",
@@ -101,7 +101,7 @@ def assess_readiness(report, train, test, cfg):
             affectedRows=rows,
             percent=100 * rows / total if rows is not None and total else None,
             method=kind,
-            evidence=f"{n} observed ? {kind}",
+            evidence=f"{n} observed · {kind}",
             approval=True,
             confidence="heuristic",
             precondition="Verify semantics and ordering before preview.",
@@ -167,7 +167,7 @@ def assess_readiness(report, train, test, cfg):
         categories=categories,
         weights=weights,
         deductions={k: 100 - v for k, v in categories.items() if v is not None},
-        blockers=blockers,
+        blockers=list(dict.fromkeys(blockers)),
         risks=risks,
         classes=labels.head(30).to_dict() if cfg.task == "classification" else None,
         strategy="chronological"

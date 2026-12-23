@@ -53,9 +53,9 @@ export function Sample({ p, title }: { p: Profile; title: string }) {
           </thead>
           <tbody>
             {p.sample.map((row, i) => (
-              <tr key={i}>
+              <tr key={p.sampleIds[i]}>
                 {row.map((x, j) => (
-                  <td key={j}>{x ?? <em>Missing</em>}</td>
+                  <td key={p.columns[j].name}>{x ?? <em>Missing</em>}</td>
                 ))}
               </tr>
             ))}
@@ -85,6 +85,7 @@ export function Explore({ p }: { p: Profile }) {
             (x, i) =>
               x.name.toLowerCase().includes(filter.toLowerCase()) && (
                 <button
+                  type="button"
                   className="bar"
                   key={x.name}
                   aria-pressed={idx === i}
@@ -112,9 +113,9 @@ export function Explore({ p }: { p: Profile }) {
         </div>
         <h3>{c.numeric ? "Histogram" : "Top labels"}</h3>
         {!c.bins.length && <p>No observed values.</p>}
-        {c.bins.map(([label, n], i) => (
+        {c.bins.map(([label, n]) => (
           <div
-            key={i}
+            key={label}
             className="bar"
             title={label + " · " + n + " observations"}
           >

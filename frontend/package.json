@@ -4,6 +4,8 @@
   "description": "",
   "scripts": {
     "test": "playwright test",
+    "unit": "vitest run summary.test.tsx",
+    "lint": "biome lint main.tsx Library.tsx Lab.tsx Profile.tsx client.ts vite.config.ts playwright.config.ts workflow.spec.ts platform.spec.ts summary.test.tsx",
     "build": "tsc && vite build",
     "dev": "vite"
   },
@@ -12,17 +14,23 @@
   "type": "module",
   "dependencies": {
     "react": "^19.3.1",
-    "react-dom": "^19.3.1"
+    "react-dom": "^19.3.1",
+    "recharts": "^3.11.3"
   },
   "devDependencies": {
+    "@biomejs/biome": "^2.6.12",
     "@playwright/test": "^1.66.1",
     "@tailwindcss/vite": "^4.3.5",
+    "@testing-library/react": "^16.3.3",
+    "@types/node": "^26.6.12",
     "@types/react": "^19.3.4",
     "@types/react-dom": "^19.3.0",
+    "jsdom": "^31.3.0",
     "prettier": "^3.10.3",
     "tailwindcss": "^4.3.5",
     "typescript": "^7.1.2",
-    "vite": "^8.4.5"
+    "vite": "^8.4.5",
+    "vitest": "^5.1.2"
   },
   "private": true
 }

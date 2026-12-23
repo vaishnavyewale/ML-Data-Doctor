@@ -18,7 +18,7 @@ from . import jobs, storage
 router = APIRouter()
 requests = Counter("doctor_requests", "HTTP requests", ["operation", "status"])
 latency = Histogram("doctor_http_seconds", "HTTP time to headers", ["operation"])
-buckets = {}
+buckets: dict[tuple[str, bool], deque[float]] = {}
 logger = logging.getLogger("uvicorn.error")
 
 

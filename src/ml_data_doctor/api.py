@@ -8,6 +8,7 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 from threading import RLock
 from typing import Literal
+from urllib.parse import unquote
 
 import yaml
 from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request
@@ -221,7 +222,9 @@ async def upload(
 ):
     if accounts.REQUIRED and not owner:
         raise HTTPException(401, "Sign in first.")
-    options = Options.model_validate_json(request.headers.get("x-import", "{}"))
+    options = Options.model_validate_json(
+        unquote(request.headers.get("x-import", "{}"))
+    )
     data = bytearray()
     async for chunk in request.stream():
         if len(data) + len(chunk) > MAX_BYTES:
@@ -330,6 +333,7 @@ def rows(
     return dict(
         rows=len(frame),
         columns=list(frame),
+        sampleIds=view.index.tolist(),
         sample=view.astype(object).where(view.notna(), None).values.tolist(),
     )
 

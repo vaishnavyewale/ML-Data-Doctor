@@ -1,5 +1,10 @@
-export type Step = { action: string; column: string | null };
+export type Runner = (label: string, fn: () => Promise<void>) => void;
+export type LibraryItem = { name: string; id: string; created: number };
+export type Step = { value?: string; action: string; column: string | null };
 export type Issue = {
+  severity: string;
+  percent: number | null;
+  id: string;
   kind: string;
   count: number;
   column: string | null;
@@ -8,6 +13,32 @@ export type Issue = {
   action: string | null;
 };
 export type Profile = {
+  sampleIds: number[];
+  affected?: number;
+  removed?: number;
+  readiness: {
+    status: string;
+    score: number | null;
+    classes?: Record<string, number>;
+    strategy: string;
+    categories: Record<string, number | null>;
+    weights: Record<string, number>;
+    deductions: Record<string, number>;
+    blockers: string[];
+    risks: { status: string; column: string; reason: string }[];
+  };
+  relationships: {
+    sampleRows: number;
+    sampled: boolean;
+    pairs: {
+      columns: string[];
+      n: number;
+      pearson?: number;
+      spearman?: number;
+      mi?: number;
+      cramer?: number;
+    }[];
+  };
   rows: number;
   heldOut: number;
   missing: number;
@@ -27,31 +58,53 @@ export type Profile = {
   }[];
 };
 export type Version = {
+  parent: number;
   version: number;
   score: number;
   rows: number;
   steps: Step[];
 };
-export type Upload = { token: string; columns: string[]; rows: number };
+export type Upload = {
+  id: string;
+  name: string;
+  head: number;
+  history: Version[];
+  settings?: { task: string; target: string | null };
+  before?: Profile;
+  after?: Profile;
+  token: string;
+  columns: string[];
+  rows: number;
+};
 export type Preview = { ticket: string; after: Profile };
 export async function call<T>(
   path: string,
   token = "",
   body?: object,
   ticket = "",
+  method?: string,
+  options?: object,
 ): Promise<T> {
   const raw = body instanceof File;
   const r = await fetch("/api/" + path, {
-    method: path === "session" ? "DELETE" : body ? "POST" : "GET",
+    method: method ?? (path === "session" ? "DELETE" : body ? "POST" : "GET"),
+    signal: AbortSignal.timeout(120000),
     headers: {
       "X-Doctor": "1",
+      ...(options
+        ? { "X-Import": encodeURIComponent(JSON.stringify(options)) }
+        : {}),
       ...(token ? { Authorization: "Bearer " + token } : {}),
       ...(ticket ? { "X-Preview": ticket } : {}),
       "Content-Type": raw ? "application/octet-stream" : "application/json",
     },
     body: raw ? body : JSON.stringify(body),
   });
-  if (!r.ok) throw Error((await r.json()).detail || "Request failed");
+  if (!r.ok)
+    throw Error(
+      (await r.json().catch(() => ({}))).detail ||
+        "Request failed (" + r.status + "). Check the local service.",
+    );
   if (path.startsWith("export/")) {
     const link = document.createElement("a");
     link.href = URL.createObjectURL(await r.blob());

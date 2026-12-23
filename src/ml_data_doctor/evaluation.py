@@ -153,7 +153,7 @@ def evaluate(
         raise ValueError("At most 30 classes.")
     start = perf_counter()
     splits = partitions(raw, cfg, options.folds)
-    results = []
+    results: list[dict] = []
     with threadpool_limits(limits=1):
         for mode in ["minimal", "selected", "recommended"]:
             folds = []

@@ -12,11 +12,12 @@ def describe(s: pd.Series) -> dict:
     if numeric and len(x):
         stats = {k: float(v) for k, v in x.describe().items() if pd.notna(v)}
         if x.min() == x.max():
-            counts, edges = [len(x)], [x.min(), x.max()]
+            counts, edges = np.array([len(x)]), np.array([x.min(), x.max()])
         else:
             counts, edges = np.histogram(x.astype(float), bins=min(10, x.nunique()))
         bins = [
-            [f"{a:.4g} – {b:.4g}", int(c)] for a, b, c in zip(edges, edges[1:], counts)
+            [f"{a:.16g} – {b:.16g}", int(c)]
+            for a, b, c in zip(edges, edges[1:], counts)
         ]
     else:
         bins = [[str(a), int(b)] for a, b in x.value_counts().head(10).items()]
@@ -43,6 +44,7 @@ def profile(df: pd.DataFrame, target: str | None = None, task: str = "explore") 
         duplicates=dup,
         score=round(100 * (1 - missing / df.size) * (1 - dup / len(df)), 2),
         issues=detect(df, target, task),
+        sampleIds=df.index[:10].tolist(),
         sample=df.head(10)
         .astype(object)
         .where(df.head(10).notna(), None)

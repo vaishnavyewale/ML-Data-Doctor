@@ -91,7 +91,11 @@ class Job(Base):
 URL = os.environ.get(
     "DOCTOR_DATABASE", f"sqlite:///{storage.HOME.as_posix()}/doctor.db"
 )
-engine = create_engine(URL, pool_pre_ping=True, hide_parameters=True)
+engine = create_engine(
+    URL or f"sqlite:///{storage.HOME.as_posix()}/doctor.db",
+    pool_pre_ping=True,
+    hide_parameters=True,
+)
 if engine.dialect.name == "sqlite":
 
     @event.listens_for(engine, "connect")

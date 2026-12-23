@@ -32,7 +32,7 @@ class Workspace:
     next_version: int = 1
     results: dict = field(default_factory=dict)
     contract: dict = field(default_factory=dict)
-    mutex: object = field(default_factory=RLock)
+    mutex: RLock = field(default_factory=RLock)
 
     def configure(self, cfg):
         if self.cfg and cfg != self.cfg:

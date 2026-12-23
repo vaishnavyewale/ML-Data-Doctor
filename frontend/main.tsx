@@ -10,8 +10,28 @@ import {
 } from "./client";
 import { Metrics, Sample, Explore } from "./Profile";
 import "./style.css";
+import { Library, ImportOptions } from "./Library";
+import { lazy, Suspense } from "react";
+const Readiness = lazy(() =>
+  import("./Lab").then((m) => ({ default: m.Readiness })),
+);
+const Explorer = lazy(() =>
+  import("./Lab").then((m) => ({ default: m.Explorer })),
+);
+const Lab = lazy(() => import("./Lab").then((m) => ({ default: m.Lab })));
 
 const actions: Record<string, string> = {
+  mean: "Training average. Sensitive to extreme values.",
+  minmax:
+    "Map the training range to zero through one. New observations can exceed this range.",
+  robust: "Center on the training median and scale by IQR.",
+  log: "Log of one plus a nonnegative value. Changes feature units.",
+  power: "Fit a Yeo-Johnson transformation. Review distribution changes.",
+  frequency:
+    "Replace categories with observed shares. Unseen labels map to zero.",
+  rare: "Group labels below 1% into __OTHER__. May hide subgroups.",
+  constant: "Fill missing entries with a chosen value.",
+  ordinal: "Specify all levels separated by |. Unknown levels map to −1.",
   median: "Fill gaps with the training median. This may narrow the spread.",
   mode: "Fill with the most frequent training value. This can amplify the majority.",
   indicator:
@@ -54,6 +74,83 @@ function App() {
   const [question, ask] = useState(""),
     [answer, reply] = useState("");
   const token = source?.token || "";
+  const [user, identify] = useState(""),
+    [head, activate] = useState(0),
+    [options, configure] = useState<object>({}),
+    [settings, context] = useState<object>({}),
+    [parameter, parameterize] = useState(""),
+    [dark, theme] = useState(localStorage.getItem("theme") === "dark");
+  const [method, detect] = useState("iqr"),
+    [family, model] = useState("unknown"),
+    [role, strategy] = useState(""),
+    [roleColumn, assign] = useState(""),
+    [ids, mark] = useState(""),
+    [future, exclude] = useState(""),
+    [preserve, keep] = useState("");
+  const [confirmed, confirmAvailability] = useState(false);
+  function setup() {
+    return {
+      task,
+      target: target || null,
+      availability_confirmed: confirmed,
+      holdout: target ? holdout : 0,
+      method,
+      family,
+      ...(role && target ? { [role]: roleColumn } : {}),
+      identifiers: ids
+        .split(",")
+        .map((x) => x.trim())
+        .filter(Boolean),
+      unavailable: future
+        .split(",")
+        .map((x) => x.trim())
+        .filter(Boolean),
+      text: preserve
+        .split(",")
+        .map((x) => x.trim())
+        .filter(Boolean),
+    };
+  }
+  function open(v: Upload) {
+    save(v);
+    name(v.name);
+    activate(v.head);
+    record(v.history);
+    if (v.settings && v.before) {
+      context(v.settings);
+      choose(v.settings.task);
+      protect(v.settings.target || "");
+      report(v.before);
+      select(v.columns.find((x) => x !== v.settings?.target) || "");
+      plan(v.history.find((x) => x.version === v.head)?.steps || []);
+      if (v.after) show({ ticket: "", after: v.after });
+    }
+  }
+  function restore(n: number) {
+    run("Restoring", async () => {
+      const r = await call<{ after: Profile; steps: Step[] }>(
+        "restore/" + n,
+        token,
+        {},
+      );
+      activate(n);
+      plan(r.steps);
+      show(n ? { after: r.after, ticket: "" } : undefined);
+    });
+  }
+  useEffect(() => {
+    document.documentElement.dataset.theme = dark ? "dark" : "light";
+    localStorage.setItem("theme", dark ? "dark" : "light");
+  }, [dark]);
+  useEffect(() => {
+    call<{ name: string; preferences?: { dark: boolean } }>("me")
+      .then((v) => {
+        identify(v.name || "");
+        if (v.preferences?.dark !== undefined) theme(v.preferences.dark);
+      })
+      .catch(() => fail("Cannot check account."));
+  }, []);
+
   useEffect(() => {
     call<NonNullable<typeof info>>("info")
       .then(setInfo)
@@ -76,12 +173,26 @@ function App() {
     run("Checking file", async () => {
       const ext = f.name.slice(f.name.lastIndexOf(".")).toLowerCase();
       if (
-        ![".csv", ".xlsx"].includes(ext) ||
+        ![".csv", ".xlsx", ".parquet"].includes(ext) ||
         !f.size ||
         f.size > (info?.maxBytes ?? 0)
       )
-        throw Error("Choose a nonempty CSV or XLSX within the size limit.");
-      save(await call<Upload>("upload?extension=" + ext, "", f));
+        throw Error(
+          "Choose a nonempty CSV, XLSX or Parquet within the size limit.",
+        );
+      save(
+        await call<Upload>(
+          "upload?extension=" +
+            ext +
+            "&name=" +
+            encodeURIComponent(f.name.slice(0, 100)),
+          "",
+          f,
+          "",
+          undefined,
+          f.name === "Example.csv" ? {} : options,
+        ),
+      );
       name(f.name);
     });
   }
@@ -110,8 +221,35 @@ function App() {
           <span className="ml-auto text-sm">
             {info ? "● Local workspace" : "Connecting…"}
           </span>
+          <button
+            type="button"
+            onClick={() => {
+              theme(!dark);
+              if (user)
+                run("Saving theme", async () => {
+                  await call("preferences?dark=" + !dark, token, {});
+                });
+            }}
+          >
+            {dark ? "Light" : "Dark"}
+          </button>
+          {user && (
+            <button
+              type="button"
+              onClick={() =>
+                run("Signing out", async () => {
+                  if (token) await call("session", token);
+                  await call("logout", "", {});
+                  location.reload();
+                })
+              }
+            >
+              Sign out · {user}
+            </button>
+          )}
           {source && (
             <button
+              type="button"
               disabled={!!busy}
               onClick={() =>
                 run("Closing", async () => {
@@ -133,69 +271,77 @@ function App() {
         {busy && <div role="status">{busy}…</div>}
         <fieldset disabled={!!busy || !info} className="min-w-0 space-y-5">
           {!source ? (
-            <div className="landing">
-              <div>
-                <small>DATA PREPARATION / 01</small>
-                <h1>
-                  Know your data.
-                  <br />
-                  <span>Choose what changes.</span>
-                </h1>
-                <p>
-                  Inspect patterns, review quality warnings and build a reusable
-                  preprocessing pipeline. Every change starts with a preview.
-                </p>
-                <button onClick={() => upload(new File([demo], "Example.csv"))}>
-                  Explore a sample dataset →
-                </button>
-              </div>
-              <article
-                onDragOver={(e) => e.preventDefault()}
-                onDrop={(e) => {
-                  e.preventDefault();
-                  if (!busy && info && e.dataTransfer.files[0])
-                    upload(e.dataTransfer.files[0]);
-                }}
-              >
-                <div className="drop">
-                  <svg
-                    aria-hidden="true"
-                    width="58"
-                    height="58"
-                    viewBox="0 0 48 48"
-                    fill="none"
-                    stroke="currentColor"
-                    strokeWidth="2"
-                  >
-                    <rect x="5" y="5" width="38" height="38" rx="8" />
-                    <path d="M5 16h38M17 16v27M24 30l6-6 6 6m-6-6v13" />
-                  </svg>
-                  <h2>Drop your dataset here</h2>
+            <>
+              <Library run={run} user={user} open={open} />
+              <div className="landing">
+                <div>
+                  <small>DATA PREPARATION / SYNTHETIC SAMPLE AVAILABLE</small>
+                  <h1>
+                    Know your data.
+                    <br />
+                    <span>Choose what changes.</span>
+                  </h1>
                   <p>
-                    CSV or XLSX ·{" "}
-                    {info && +(info.maxBytes / 1048576).toFixed(2)} MiB max
+                    Inspect patterns, review quality warnings and build a
+                    reusable preprocessing pipeline. Every change starts with a
+                    preview.
                   </p>
-                  <label className="primary">
-                    Choose file
-                    <input
-                      className="sr-only"
-                      type="file"
-                      accept=".csv,.xlsx"
-                      onChange={(e) => {
-                        const f = e.target.files?.[0];
-                        if (f) upload(f);
-                        e.target.value = "";
-                      }}
-                    />
-                  </label>
+                  <button
+                    type="button"
+                    onClick={() => upload(new File([demo], "Example.csv"))}
+                  >
+                    Explore a sample dataset →
+                  </button>
                 </div>
-                <p>
-                  UTF-8 CSV or first Excel sheet. Use a unique header row. Blank
-                  cells count as missing. Sessions expire after{" "}
-                  {info && info.ttl / 60} idle minutes.
-                </p>
-              </article>
-            </div>
+                <article
+                  onDragOver={(e) => e.preventDefault()}
+                  onDrop={(e) => {
+                    e.preventDefault();
+                    if (!busy && info && e.dataTransfer.files[0])
+                      upload(e.dataTransfer.files[0]);
+                  }}
+                >
+                  <div className="drop">
+                    <svg
+                      aria-hidden="true"
+                      width="58"
+                      height="58"
+                      viewBox="0 0 48 48"
+                      fill="none"
+                      stroke="currentColor"
+                      strokeWidth="2"
+                    >
+                      <rect x="5" y="5" width="38" height="38" rx="8" />
+                      <path d="M5 16h38M17 16v27M24 30l6-6 6 6m-6-6v13" />
+                    </svg>
+                    <h2>Drop your dataset here</h2>
+                    <p>
+                      CSV, XLSX or Parquet ·{" "}
+                      {info && +(info.maxBytes / 1048576).toFixed(2)} MiB max
+                    </p>
+                    <label className="primary">
+                      Choose file
+                      <input
+                        className="sr-only"
+                        type="file"
+                        accept=".csv,.xlsx,.parquet"
+                        onChange={(e) => {
+                          const f = e.target.files?.[0];
+                          if (f) upload(f);
+                          e.target.value = "";
+                        }}
+                      />
+                    </label>
+                  </div>
+                  <p>
+                    UTF-8 CSV or first Excel sheet. Use a unique header row.
+                    Blank cells count as missing. Sessions expire after{" "}
+                    {info && info.ttl / 60} idle minutes.
+                  </p>
+                  <ImportOptions update={configure} />
+                </article>
+              </div>
+            </>
           ) : !p ? (
             <article className="max-w-2xl mx-auto mt-12 space-y-4">
               <small>SET UP ANALYSIS</small>
@@ -248,10 +394,24 @@ function App() {
                       ))}
                     </select>
                   </label>
+                  <label>
+                    Feature provenance
+                    <select
+                      value={confirmed ? "yes" : "unknown"}
+                      onChange={(e) =>
+                        confirmAvailability(e.target.value === "yes")
+                      }
+                    >
+                      <option value="unknown">Availability unconfirmed</option>
+                      <option value="yes">
+                        I checked prediction-time availability and upstream
+                        processing
+                      </option>
+                    </select>
+                  </label>
                   <p>
-                    Only training rows inform summaries and fitted steps. Random
-                    split with seed 42. Use separate group or time splits
-                    upstream for dependent records.
+                    Only training rows inform summaries and fitted steps. Seed
+                    42. Confirm the split respects prediction time and entities.
                   </p>
                 </>
               ) : (
@@ -260,18 +420,93 @@ function App() {
                   prediction objective for a separate test set.
                 </p>
               )}
+              <details>
+                <summary>Model context and detection</summary>
+                <div className="grid sm:grid-cols-2 gap-3 mt-3">
+                  {task !== "explore" && (
+                    <>
+                      <label>
+                        Partition
+                        <select
+                          value={role}
+                          onChange={(e) => {
+                            strategy(e.target.value);
+                            assign("");
+                          }}
+                        >
+                          <option value="">Random / stratified</option>
+                          <option value="group">Group</option>
+                          <option value="time">Chronological</option>
+                        </select>
+                      </label>
+                      {role && (
+                        <label>
+                          Partition key
+                          <select
+                            value={roleColumn}
+                            onChange={(e) => assign(e.target.value)}
+                          >
+                            <option value="">Choose a feature</option>
+                            {features.map((c) => (
+                              <option key={c}>{c}</option>
+                            ))}
+                          </select>
+                        </label>
+                      )}
+                      <label>
+                        Model family
+                        <select
+                          value={family}
+                          onChange={(e) => model(e.target.value)}
+                        >
+                          {["unknown", "linear", "tree"].map((x) => (
+                            <option key={x}>{x}</option>
+                          ))}
+                        </select>
+                      </label>
+                      <label>
+                        Unavailable at prediction · comma list
+                        <input
+                          value={future}
+                          onChange={(e) => exclude(e.target.value)}
+                        />
+                      </label>
+                    </>
+                  )}
+                  <label>
+                    Identifiers · comma list
+                    <input value={ids} onChange={(e) => mark(e.target.value)} />
+                  </label>
+                  <label>
+                    Keep as text · comma list
+                    <input
+                      value={preserve}
+                      onChange={(e) => keep(e.target.value)}
+                    />
+                  </label>
+                  <label>
+                    Outlier review
+                    <select
+                      value={method}
+                      onChange={(e) => detect(e.target.value)}
+                    >
+                      {["iqr", "z", "mad", "isolation", "lof"].map((x) => (
+                        <option key={x}>{x}</option>
+                      ))}
+                    </select>
+                  </label>
+                </div>
+              </details>
               <button
+                type="button"
                 className="primary"
-                disabled={task !== "explore" && !target}
+                disabled={
+                  task !== "explore" && (!target || (!!role && !roleColumn))
+                }
                 onClick={() =>
                   run("Profiling", async () => {
-                    report(
-                      await call<Profile>("analyze", token, {
-                        task,
-                        target: target || null,
-                        holdout: target ? holdout : 0,
-                      }),
-                    );
+                    report(await call<Profile>("analyze", token, setup()));
+                    context(setup());
                     select(features[0] || "");
                   })
                 }
@@ -300,9 +535,17 @@ function App() {
                   "Findings · " + p.issues.length,
                   "Prepare · " + steps.length,
                   "Compare & export",
+                  "Readiness",
+                  "Data table",
+                  "Experiments",
+                  "Drift",
+                  "Contracts",
+                  "Jobs",
+                  "Help",
                 ].map((x, i) => (
                   <button
-                    key={i}
+                    type="button"
+                    key={x}
                     aria-pressed={i === tab}
                     onClick={() => {
                       go(i);
@@ -313,6 +556,47 @@ function App() {
                   </button>
                 ))}
               </nav>
+              {tab === 5 && (
+                <Readiness
+                  p={head && preview && !preview.ticket ? preview.after : p}
+                />
+              )}
+              {tab === 6 && <Explorer token={token} run={run} />}
+              {tab >= 7 && tab <= 10 && (
+                <Lab
+                  key={tab}
+                  token={token}
+                  user={user}
+                  id={source.id}
+                  head={head}
+                  settings={settings}
+                  history={history}
+                  run={run}
+                  mode={tab}
+                />
+              )}
+              {tab === 11 && (
+                <article>
+                  <h2>Workspace guide</h2>
+                  <p>
+                    Review your original profile and check readiness. Add steps
+                    in Findings or Prepare. Preview changes before approving a
+                    version. Every recipe starts with original data. The active
+                    version supplies Data table, Contracts, Drift and
+                    Experiments.
+                  </p>
+                  <p>
+                    Exploration fits all rows. Choose a supervised objective
+                    before using results for model comparisons. Treat all scores
+                    as diagnostics.
+                  </p>
+                  <p>
+                    Downloads are private. Use Parquet for typed data and the
+                    full ZIP for Python replay. CSV and Excel escape
+                    formula-like text with an apostrophe.
+                  </p>
+                </article>
+              )}
               {tab === 0 && (
                 <>
                   <Metrics p={p} />
@@ -322,7 +606,11 @@ function App() {
                       target ? "Original training sample" : "Original sample"
                     }
                   />
-                  <button className="primary" onClick={() => go(2)}>
+                  <button
+                    type="button"
+                    className="primary"
+                    onClick={() => go(2)}
+                  >
                     Review findings →
                   </button>
                 </>
@@ -332,7 +620,11 @@ function App() {
                 <>
                   <div className="flex flex-wrap justify-between gap-2">
                     <h2>Review suggestions</h2>
-                    <button className="primary" onClick={() => go(3)}>
+                    <button
+                      type="button"
+                      className="primary"
+                      onClick={() => go(3)}
+                    >
                       View plan ({steps.length}) →
                     </button>
                   </div>
@@ -351,13 +643,20 @@ function App() {
                       (s) => s.action === i.action && s.column === i.column,
                     );
                     return (
-                      <article key={j}>
+                      <article key={i.id}>
                         <small>
                           {i.column || "Dataset"} · {i.count}
                         </small>
                         <h3>{i.kind}</h3>
+                        <small>
+                          {i.severity} ·{" "}
+                          {i.percent === null
+                            ? "Aggregate evidence"
+                            : i.percent.toFixed(2) + "% of rows"}
+                        </small>
                         {rejected.includes(j) ? (
                           <button
+                            type="button"
                             onClick={() =>
                               reject(rejected.filter((x) => x !== j))
                             }
@@ -372,15 +671,18 @@ function App() {
                             <div className="flex gap-2">
                               {i.action && (
                                 <button
+                                  type="button"
                                   disabled={active}
                                   onClick={() =>
-                                    add({ action: i.action!, column: i.column })
+                                    i.action &&
+                                    add({ action: i.action, column: i.column })
                                   }
                                 >
                                   {active ? "In plan" : "Add " + i.action}
                                 </button>
                               )}
                               <button
+                                type="button"
                                 disabled={active}
                                 onClick={() => reject([...rejected, j])}
                               >
@@ -406,6 +708,7 @@ function App() {
                         maxLength={600}
                       />
                       <button
+                        type="button"
                         disabled={!question}
                         onClick={() =>
                           run("Asking", async () =>
@@ -455,10 +758,23 @@ function App() {
                       </label>
                     )}
                     <p>{actions[action]}</p>
+                    {["ordinal", "constant"].includes(action) && (
+                      <label>
+                        Parameter
+                        <input
+                          value={parameter}
+                          onChange={(e) => parameterize(e.target.value)}
+                        />
+                      </label>
+                    )}
                     <button
+                      type="button"
                       onClick={() =>
                         add({
                           action,
+                          ...(["constant", "ordinal"].includes(action)
+                            ? { value: parameter }
+                            : {}),
                           column: action === "deduplicate" ? null : feature,
                         })
                       }
@@ -481,10 +797,26 @@ function App() {
                     {steps.map((s, i) => (
                       <div
                         className="flex items-center justify-between mb-3 gap-2"
-                        key={i}
+                        key={JSON.stringify(s)}
                       >
                         {i + 1}. {s.action} · {s.column ?? "rows"}
+                        {i > 0 &&
+                          s.action !== "deduplicate" &&
+                          steps[i - 1].action !== "deduplicate" && (
+                            <button
+                              type="button"
+                              aria-label={"Move step " + (i + 1) + " up"}
+                              onClick={() => {
+                                const next = [...steps];
+                                [next[i - 1], next[i]] = [s, next[i - 1]];
+                                edit(next);
+                              }}
+                            >
+                              ↑
+                            </button>
+                          )}
                         <button
+                          type="button"
                           onClick={() => edit(steps.filter((_, j) => i !== j))}
                         >
                           Remove
@@ -492,6 +824,7 @@ function App() {
                       </div>
                     ))}
                     <button
+                      type="button"
                       className="primary"
                       onClick={() =>
                         run("Fitting steps", async () => {
@@ -520,6 +853,10 @@ function App() {
                           .map((s) => s.action + " " + (s.column ?? ""))
                           .join(" → ") || "No changes"}
                       </p>
+                      <p>
+                        {after.affected} affected rows · {after.removed} removed
+                        · {after.readiness.status}
+                      </p>
                       <Metrics p={after} base={p} />
                       <div className="grid lg:grid-cols-2 gap-4">
                         <Sample p={p} title="Before" />
@@ -527,8 +864,8 @@ function App() {
                       </div>
                       <article>
                         <h2>Remaining findings · {after.issues.length}</h2>
-                        {after.issues.map((i, j) => (
-                          <p key={j}>
+                        {after.issues.map((i) => (
+                          <p key={i.id}>
                             <b>
                               {i.column} {i.kind} ({i.count})
                             </b>{" "}
@@ -538,17 +875,18 @@ function App() {
                       </article>
                       {preview.ticket && (
                         <button
+                          type="button"
                           className="primary"
                           onClick={() =>
                             run("Applying", async () => {
-                              record(
-                                await call<Version[]>(
-                                  "apply",
-                                  token,
-                                  {},
-                                  preview.ticket,
-                                ),
+                              const versions = await call<Version[]>(
+                                "apply",
+                                token,
+                                {},
+                                preview.ticket,
                               );
+                              record(versions);
+                              activate(versions[versions.length - 1].version);
                               show({ ...preview, ticket: "" });
                             })
                           }
@@ -558,47 +896,126 @@ function App() {
                       )}
                     </>
                   ) : (
-                    <button onClick={() => go(3)}>
+                    <button type="button" onClick={() => go(3)}>
                       Build a plan to preview changes →
                     </button>
                   )}
                   {!!history.length && (
                     <article>
-                      <h2>Download applied version {history.length}</h2>
+                      <h2>
+                        {head
+                          ? "Download applied version " + head
+                          : "Original active"}
+                      </h2>
+                      <div className="flex flex-wrap gap-2">
+                        {head > 0 && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              restore(
+                                history.find((x) => x.version === head)
+                                  ?.parent ?? 0,
+                              )
+                            }
+                          >
+                            Undo
+                          </button>
+                        )}
+                        {history
+                          .filter((x) => x.parent === head)
+                          .map((x) => (
+                            <button
+                              type="button"
+                              key={x.version}
+                              onClick={() => restore(x.version)}
+                            >
+                              Redo v{x.version}
+                            </button>
+                          ))}
+                      </div>
                       <p>
                         Exports contain private data. Import CSV as text in
                         spreadsheets to prevent formula execution. Only load
                         trusted pipeline files.
                       </p>
                       <div className="flex flex-wrap gap-2">
-                        {[
-                          "clean",
-                          ...(p.heldOut ? ["test"] : []),
-                          "report",
-                          "history",
-                          "config",
-                          "bundle",
-                        ].map((k) => (
-                          <button
-                            key={k}
-                            onClick={() =>
-                              run("Downloading", async () => {
-                                await call("export/" + k, token);
-                              })
-                            }
-                          >
-                            {k}
-                            {k === "bundle"
-                              ? ".zip"
-                              : ["clean", "test"].includes(k)
-                                ? ".csv"
-                                : ".json"}
-                          </button>
-                        ))}
+                        {head > 0 &&
+                          [
+                            "clean",
+                            "excel",
+                            "parquet",
+                            "schema",
+                            "contract",
+                            "yaml",
+                            "quality",
+                            "readiness",
+                            "python",
+                            ...(p.heldOut ? ["test"] : []),
+                            "report",
+                            "history",
+                            "config",
+                            "bundle",
+                          ].map((k) => (
+                            <button
+                              type="button"
+                              key={k}
+                              onClick={() =>
+                                run("Downloading", async () => {
+                                  await call("export/" + k, token);
+                                })
+                              }
+                            >
+                              {k}
+                              {k === "bundle"
+                                ? ".zip"
+                                : ["clean", "test"].includes(k)
+                                  ? ".csv"
+                                  : (
+                                      {
+                                        quality: ".pdf",
+                                        readiness: ".pdf",
+                                        python: ".py",
+                                        yaml: ".yaml",
+                                        excel: ".xlsx",
+                                        parquet: ".parquet",
+                                      } as Record<string, string>
+                                    )[k] || ".json"}
+                            </button>
+                          ))}
                       </div>
                       <h3 className="mt-6">Transformation history</h3>
                       {history.map((v) => (
                         <p key={v.version}>
+                          {head !== v.version && (
+                            <button
+                              type="button"
+                              onClick={() => restore(v.version)}
+                            >
+                              Restore v{v.version}
+                            </button>
+                          )}{" "}
+                          {head !== v.version &&
+                            !history.some((h) => h.parent === v.version) && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  if (confirm("Retire this leaf version?"))
+                                    run("Retiring", async () =>
+                                      record(
+                                        await call<Version[]>(
+                                          "versions/" + v.version,
+                                          token,
+                                          undefined,
+                                          "",
+                                          "DELETE",
+                                        ),
+                                      ),
+                                    );
+                                }}
+                              >
+                                Retire
+                              </button>
+                            )}{" "}
                           v{v.version} · {v.rows} rows · {v.score}/100 ·{" "}
                           {v.steps
                             .map((x) => x.action + " " + (x.column ?? ""))
@@ -616,4 +1033,10 @@ function App() {
     </>
   );
 }
-createRoot(document.getElementById("root")!).render(<App />);
+const container = document.getElementById("root");
+if (container)
+  createRoot(container).render(
+    <Suspense fallback={<p role="status">Loading workspace…</p>}>
+      <App />
+    </Suspense>,
+  );

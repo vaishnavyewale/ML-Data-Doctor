@@ -248,3 +248,124 @@ meter::-webkit-meter-optimum-value {
     grid-column: span 2;
   }
 }
+
+header .wrap,
+.entry {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+.entry {
+  padding: 12px 0;
+  border-bottom: 1px solid #89adac55;
+}
+.entry b {
+  margin-right: auto;
+}
+summary {
+  cursor: pointer;
+  color: var(--accent);
+  font-weight: 600;
+  padding: 10px 0;
+}
+.account {
+  margin-top: 16px;
+}
+textarea,
+pre {
+  padding: 14px;
+  border-radius: 10px;
+  overflow: auto;
+  background: #edf4f5;
+  max-height: 400px;
+  width: 100%;
+  font:
+    13px/1.6 Consolas,
+    monospace;
+}
+pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.warning {
+  padding: 10px;
+  background: #fff0d8;
+  color: #743910;
+}
+[data-theme="dark"] {
+  color-scheme: dark;
+  background: #0b1e24;
+  color: #e5f0f2;
+  --accent: #74e0ce;
+}
+[data-theme="dark"]
+  :is(header, article, input, button, select, nav, th, textarea, pre, .drop) {
+  background: #153239;
+  color: #e5f0f2;
+  border-color: #38545b;
+}
+[data-theme="dark"] :is(button:hover, button[aria-pressed="true"], .primary) {
+  background: #8eeada;
+  color: #0b302c;
+}
+[data-theme="dark"] p:not(.warning) {
+  color: #bdd1d7;
+}
+[data-theme="dark"] em {
+  color: #ffd298;
+}
+@media (min-width: 1100px) {
+  fieldset:has(nav) {
+    padding-left: 218px;
+    position: relative;
+  }
+  nav {
+    position: absolute;
+    left: 0;
+    width: 196px;
+    top: 22px;
+    flex-direction: column;
+    padding: 10px;
+  }
+  nav button {
+    text-align: left;
+  }
+}
+@media (max-width: 600px) {
+  header .wrap {
+    gap: 6px;
+  }
+  header button {
+    font-size: 0.8rem;
+    padding: 8px;
+  }
+  header b {
+    font-size: 0.95rem;
+  }
+  .logo {
+    width: 28px;
+    font-size: 18px;
+  }
+  nav {
+    flex-wrap: nowrap;
+    overflow: auto;
+  }
+  nav button {
+    flex-shrink: 0;
+  }
+}
+
+@media (max-width: 600px) {
+  nav {
+    display: grid;
+    grid-template-columns: 1fr 1fr 1fr;
+    gap: 1px;
+  }
+  nav button {
+    font-size: 0.77rem;
+    white-space: normal;
+    line-height: 1.25;
+    padding: 9px 3px;
+  }
+}

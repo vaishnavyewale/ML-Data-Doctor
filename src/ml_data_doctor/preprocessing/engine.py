@@ -31,6 +31,7 @@ class Settings(BaseModel):
     unavailable: tuple[str, ...] = ()
     identifiers: tuple[str, ...] = ()
     text: tuple[str, ...] = ()
+    availability_confirmed: bool = False
     family: Literal["linear", "tree", "unknown"] = "unknown"
     objective: str = Field(default="", max_length=300)
     weights: dict[str, float] = Field(default_factory=dict)

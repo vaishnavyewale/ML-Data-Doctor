@@ -27,7 +27,8 @@ def replay(source: Path, config: Path, destination: Path) -> None:
         raise ValueError("Source mismatch.")
     cfg = Settings.model_validate(options.pop("settings"))
     plan = Plan.model_validate(options)
-    train, test, model = execute(*split(df, cfg), cfg, plan)
+    a, b = split(df, cfg)
+    train, test, model = execute(a, b, cfg, plan)
     report = assess(train, test, cfg)
     destination.mkdir(exist_ok=False)
     from .exports import csv
