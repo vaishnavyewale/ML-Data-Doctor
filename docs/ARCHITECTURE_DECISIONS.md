@@ -1,0 +1,2 @@
+# Engineering decisions
+Keep one Python package and a compiled static client. Split raw strings before inferring training schema. Use ordered sklearn transformers for dependent edits. Row filtering runs outside sklearn to maintain alignment. Separate exploratory work from supervised evaluation. Avoid GPU requirements. Local work must not require a cloud account. Keep untrusted files out of source control and remote model prompts.
