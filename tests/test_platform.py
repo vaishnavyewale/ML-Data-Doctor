@@ -1,0 +1,210 @@
+import io
+import json
+import os
+import subprocess
+import sys
+import time
+from zipfile import ZipFile
+
+import pandas as pd
+import pytest
+from fastapi.testclient import TestClient
+
+from ml_data_doctor import database, jobs, operations, storage
+from ml_data_doctor.api import app
+from ml_data_doctor.contracts import main
+from ml_data_doctor.replay import replay
+
+DATA = (
+    "x,city,y\n"
+    + "".join(f"{i},{'AA' if i % 4 < 2 else 'BB'},{i % 2}\n" for i in range(80))
+).encode()
+CFG = {"task": "classification", "target": "y", "holdout": 0.2}
+PLAN = {"steps": [{"action": "scale", "column": "x"}]}
+
+
+@pytest.fixture
+def client():
+    operations.buckets.clear()
+    with TestClient(app, headers={"X-Doctor": "1"}) as c:
+        yield c
+
+
+def signup(c):
+    data = dict(name=database.uid(), password=database.uid())
+    assert c.post("/api/register", json=data).status_code == 200
+    assert c.post("/api/login", json=data).status_code == 200
+    return data
+
+
+def create(c, data=DATA):
+    result = (
+        c.post("/api/upload?extension=.csv&name=synthetic", content=data)
+        .raise_for_status()
+        .json()
+    )
+    c.headers["Authorization"] = "Bearer " + result["token"]
+    return result["id"]
+
+
+def apply(c, plan=PLAN, status=200):
+    ticket = c.post("/api/preview", json=plan).raise_for_status().json()["ticket"]
+    res = c.post("/api/apply", headers={"X-Preview": ticket})
+    assert res.status_code == status, res.text
+    return res.json()
+
+
+def test_ownership_and_history(client):
+    c = client
+    assert c.get("/ready").status_code == 200
+    assert c.get("/health").json()["status"] == "alive"
+    data = signup(c)
+    key = create(c)
+    c.post("/api/analyze", json=CFG).raise_for_status()
+    assert apply(c)[0]["version"] == 1
+    assert apply(c, {"steps": []})[-1]["parent"] == 1
+    assert c.post("/api/restore/1", json={}).json()["after"]["score"] == 100
+    assert c.delete("/api/versions/1").status_code == 409
+    assert c.delete("/api/versions/2").status_code == 200
+    assert c.get("/api/library?q=syn").json()[0]["id"] == key
+    c.post("/api/logout", json={})
+    signup(c)
+    assert c.get("/api/rows").status_code == 401
+    assert c.post(f"/api/library/{key}/open", json={}).status_code == 404
+    assert c.delete("/api/library/" + key).status_code == 404
+    c.post("/api/login", json=data).raise_for_status()
+
+    def reopen():
+        r = c.post(f"/api/library/{key}/open", json={}).raise_for_status().json()
+        assert r["head"] == 1
+        return "Bearer " + r["token"]
+
+    first, second = reopen(), reopen()
+    c.headers["Authorization"] = first
+    apply(c)
+    c.headers["Authorization"] = second
+    apply(c, status=409)
+    assert c.delete("/api/library/" + key).json()["deleted"]
+    with pytest.raises(FileNotFoundError):
+        storage.get(key)
+    assert c.get("/api/rows").status_code == 401
+
+
+def test_roundtrip(client, tmp_path):
+    c = client
+    signup(c)
+    ref = create(c, DATA.replace(b"AA", b"CC"))
+    key = create(c)
+    assert (
+        c.post("/api/analyze", json=CFG).json()["readiness"]["categories"]["target"]
+        == 100
+    )
+    apply(c)
+    assert c.get("/api/rows?column=city&q=AA").json()["rows"] > 0
+    doc = c.get("/api/contract").json()
+    result = c.post(
+        "/api/contract", json=dict(text=json.dumps(doc), approve=True, reference=ref)
+    ).json()
+    assert result["valid"]
+    assert (
+        c.post("/api/drift?reference=" + ref, json={}).json()["features"][1][
+            "newCategories"
+        ]
+        == 1
+    )
+    assert (
+        c.post("/api/evaluate", json={"model": "dummy"}).json()["results"][0][
+            "summary"
+        ]["accuracy"]["n"]
+        == 3
+    )
+    assert len(c.get("/api/events").json()) >= 5
+    for kind in ["quality", "evaluation", "drift", "readiness"]:
+        assert c.get("/api/export/" + kind).content.startswith(b"%PDF")
+    for kind in ["parquet", "excel", "yaml", "contract", "schema", "python", "test"]:
+        assert c.get("/api/export/" + kind).status_code == 200
+    source = tmp_path / "raw.csv"
+    source.write_bytes(DATA)
+    with ZipFile(io.BytesIO(c.get("/api/export/bundle").content)) as z:
+        z.extractall(tmp_path)
+        expected = pd.read_csv(io.BytesIO(z.read("clean.csv")))
+    replay(source, tmp_path / "config.json", tmp_path / "replayed")
+    pd.testing.assert_frame_equal(
+        expected, pd.read_csv(tmp_path / "replayed/clean.csv")
+    )
+    env = {**os.environ, "PYTHONPATH": str(tmp_path)}
+    subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            "from preprocessing_pipeline import fit; fit('raw.csv')[0].to_csv('actual.csv',index=False)",
+        ],
+        cwd=tmp_path,
+        env=env,
+        check=True,
+        timeout=90,
+    )
+    pd.testing.assert_frame_equal(expected, pd.read_csv(tmp_path / "actual.csv"))
+    assert c.delete("/api/library/" + key).status_code == 200
+
+
+def test_jobs(client, monkeypatch):
+    c = client
+    signup(c)
+    key = create(c)
+
+    def submit(kind):
+        return (
+            c.post("/api/jobs/" + key, json=dict(kind=kind, settings=CFG, plan=PLAN))
+            .raise_for_status()
+            .json()["id"]
+        )
+
+    job = submit("profile")
+    for _ in range(150):
+        state = c.get("/api/job/" + job).json()
+        if state["state"] == "completed":
+            break
+        time.sleep(0.03)
+    assert state["result"]["rows"] == 64
+    monkeypatch.setattr(jobs.pool, "submit", lambda *a: None)
+    job = submit("evaluation")
+    assert submit("evaluation") == job
+    assert c.delete("/api/job/" + job).json()["state"] == "cancelled"
+    jobs.perform(job)
+    assert c.get("/api/job/" + job).json()["state"] == "cancelled"
+    bad = submit("preprocess")
+    monkeypatch.setattr(jobs, "load", lambda *_: (_ for _ in ()).throw(OSError()))
+    jobs.perform(bad)
+    assert c.get("/api/job/" + bad).json()["state"] == "failed"
+    assert len(c.get("/api/jobs/" + key).json()) == 3
+
+
+def test_excel_safety(client):
+    create(client, b"city,n\n=untrusted,1\nA,2")
+    client.post("/api/analyze", json={})
+    apply(client, {"steps": []})
+    assert b"'=untrusted" in client.get("/api/export/clean").content
+
+
+def test_cli(tmp_path, monkeypatch):
+    d = tmp_path / "data.csv"
+    d.write_bytes(DATA)
+    p = tmp_path / "contract.yaml"
+    monkeypatch.setattr(sys, "argv", ["contracts", str(d), str(p)])
+    assert main() == 2
+    p.write_text("columns: {x: {kind: number, minimum: 1}}")
+    assert main() == 1
+    p.write_text("columns: {x: {kind: number, minimum: 0}}")
+    assert main() == 0
+
+
+def test_migration(tmp_path):
+    env = {
+        **os.environ,
+        "DOCTOR_DATABASE": "sqlite:///" + (tmp_path / "test.db").as_posix(),
+    }
+    for args in (["upgrade", "head"], ["check"]):
+        subprocess.run(
+            [sys.executable, "-m", "alembic", *args], env=env, check=True, timeout=45
+        )

@@ -1,78 +1,74 @@
-"""Same-origin local application. A capability token identifies one private workspace."""
+"""Transport and temporary workspace handles. Durable ownership lives in SQL."""
 
 import asyncio
-import json
-import logging
+import os
 import secrets
 import time
 from contextlib import asynccontextmanager
-from dataclasses import dataclass, field
-from io import BytesIO
 from pathlib import Path
 from threading import RLock
 from typing import Literal
-from zipfile import ZIP_DEFLATED, ZipFile
 
-import joblib
-import pandas as pd
-from fastapi import Depends, FastAPI, Header, HTTPException, Request
+import yaml
+from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import JSONResponse, Response
+from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel, Field, ValidationError
+from sqlalchemy import select
 from starlette.concurrency import run_in_threadpool
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
+from . import accounts, jobs, library, operations
+from . import database as db
 from .assistant import MODEL, Question, explain
 from .config import MAX_BYTES, MAX_SESSIONS, TTL
-from .preprocessing.engine import Plan, Settings, execute, split
-from .profiler.upload import read_upload
-from .validation.compare import assess
-
-
-@dataclass
-class Workspace:
-    source: pd.DataFrame
-    touched: float = field(default_factory=time.monotonic)
-    cfg: Settings | None = None
-    parts: tuple = ()
-    before: dict = field(default_factory=dict)
-    pending: tuple = ()
-    applied: tuple = ()
-    history: list = field(default_factory=list)
-
+from .contracts import load_contract, propose, validate
+from .drift import compare
+from .evaluation import Experiment
+from .exports import render
+from .preprocessing.engine import Plan, Settings
+from .profiler.upload import Options, read_upload
+from .versions import Workspace
 
 sessions: dict[str, Workspace] = {}
 lock = RLock()
-log = logging.getLogger("uvicorn.error")
 
 
-def expire():
+def expire(removed=()):
     with lock:
-        for key in list(sessions):
-            if time.monotonic() - sessions[key].touched >= TTL:
+        for key, ws in list(sessions.items()):
+            if time.monotonic() - ws.touched >= TTL or ws.key in removed:
                 del sessions[key]
 
 
 async def sweep():
     while True:
         await asyncio.sleep(30)
-        await run_in_threadpool(expire)
+        try:
+            expire(await run_in_threadpool(db.cleanup))
+            await run_in_threadpool(jobs.stale)
+        except Exception:
+            operations.logger.error("Maintenance failed")
 
 
 @asynccontextmanager
 async def lifespan(app):
+    db.initialize()
+    db.cleanup()
+    jobs.stale()
     task = asyncio.create_task(sweep())
     try:
         yield
     finally:
         task.cancel()
         sessions.clear()
+        db.engine.dispose()
 
 
 app = FastAPI(title="ML Data Doctor", lifespan=lifespan, docs_url=None, redoc_url=None)
-app.add_middleware(
-    TrustedHostMiddleware, allowed_hosts=["localhost", "127.0.0.1", "testserver"]
-)
+app.include_router(accounts.router)
+app.include_router(operations.router)
 
 
 @app.middleware("http")
@@ -86,39 +82,129 @@ async def guard(request: Request, call_next):
             return JSONResponse(
                 {"detail": "Request exceeds limit or lacks Content-Length."}, 413
             )
-    response = await call_next(request)
-    response.headers["Cache-Control"] = "no-store"
-    response.headers["X-Content-Type-Options"] = "nosniff"
-    response.headers["X-Frame-Options"] = "DENY"
+    if request.method == "DELETE" and request.headers.get("x-doctor") != "1":
+        return JSONResponse({"detail": "Missing client header."}, 403)
+    response = await operations.observe(request, call_next)
+    response.headers.update(
+        {
+            "Cache-Control": "no-store",
+            "X-Content-Type-Options": "nosniff",
+            "X-Frame-Options": "DENY",
+            "Referrer-Policy": "no-referrer",
+        }
+    )
     return response
 
 
+app.add_middleware(
+    TrustedHostMiddleware,
+    allowed_hosts=os.getenv("DOCTOR_HOSTS", "localhost,127.0.0.1,testserver").split(
+        ","
+    ),
+)
+
+
 @app.exception_handler(RequestValidationError)
+@app.exception_handler(ValidationError)
+@app.exception_handler(yaml.YAMLError)
 async def invalid(request, error):
-    return JSONResponse({"detail": "Invalid request fields or types."}, 422)
+    return JSONResponse(
+        {"detail": "Invalid fields or format. Check types and required values."}, 422
+    )
 
 
 @app.exception_handler(ValueError)
 async def failure(request, error):
-    return JSONResponse({"detail": str(error)[:250]}, 422)
-
-
-@app.exception_handler(Exception)
-async def unexpected(request, error):
-    log.error("Operation failed (%s)", type(error).__name__)
     return JSONResponse(
-        {"detail": "Operation failed. Check dataset and selection."}, 500
+        {
+            "detail": str(error)[:200]
+            if type(error) is ValueError
+            and len(error.args) == 1
+            and isinstance(error.args[0], str)
+            and error.args[0].startswith(
+                (
+                    "Choose",
+                    "Use",
+                    "Missing",
+                    "Review",
+                    "Invalid",
+                    "Record",
+                    "Replace",
+                    "Check",
+                    "Expected",
+                    "Cannot",
+                    "Keep",
+                    "Select",
+                    "Split",
+                    "Classification",
+                    "A partition",
+                    "Unsafe",
+                    "No ",
+                    "Resolve",
+                    "Feature",
+                    "One-hot",
+                    "Incompatible",
+                    "Expansion",
+                    "At most",
+                    "Insufficient",
+                    "This ",
+                    "Remove",
+                    "Add ",
+                    "Repeated",
+                    "Specify",
+                    "List ",
+                    "Experiment",
+                    "Too ",
+                    "Fewer",
+                    "Deduplicate",
+                )
+            )
+            else "Invalid input. Check column types, values and step order."
+        },
+        422,
     )
 
 
-def workspace(authorization: str = Header(default="")) -> Workspace:
+def workspace(
+    authorization: str = Header(default=""), owner=Depends(accounts.current)
+) -> Workspace:
     with lock:
         expire()
-        if not authorization.startswith("Bearer ") or authorization[7:] not in sessions:
-            raise HTTPException(401, "Session expired or unknown. Upload again.")
-        ws = sessions[authorization[7:]]
+        ws = (
+            sessions.get(authorization[7:])
+            if authorization.startswith("Bearer ")
+            else None
+        )
+        if not ws or ws.owner != owner or (accounts.REQUIRED and not owner):
+            raise HTTPException(
+                401, "Session expired or unknown. Reopen or upload again."
+            )
         ws.touched = time.monotonic()
-        return ws
+    if owner:
+        with db.transaction() as session:
+            db.owned(session, owner, ws.key)
+    return ws
+
+
+def attach(ws, name):
+    with lock:
+        expire()
+        if len(sessions) >= MAX_SESSIONS:
+            raise HTTPException(429, "Close another workspace or wait for expiry.")
+        token = secrets.token_urlsafe(32)
+        sessions[token] = ws
+    return dict(
+        token=token,
+        id=ws.key,
+        name=name,
+        columns=list(ws.source),
+        rows=len(ws.source),
+        history=ws.history,
+        head=ws.head,
+        settings=ws.cfg,
+        before=ws.before,
+        after=ws.applied[2] if ws.applied else None,
+    )
 
 
 @app.get("/api/info")
@@ -127,23 +213,48 @@ def info():
 
 
 @app.post("/api/upload")
-async def upload(request: Request, extension: Literal[".csv", ".xlsx"]):
+async def upload(
+    request: Request,
+    extension: Literal[".csv", ".xlsx", ".parquet"],
+    name: str = Query("Untitled", min_length=1, max_length=100),
+    owner=Depends(accounts.current),
+):
+    if accounts.REQUIRED and not owner:
+        raise HTTPException(401, "Sign in first.")
+    options = Options.model_validate_json(request.headers.get("x-import", "{}"))
     data = bytearray()
     async for chunk in request.stream():
         if len(data) + len(chunk) > MAX_BYTES:
             raise HTTPException(413, "Upload too large.")
         data.extend(chunk)
-    frame = await run_in_threadpool(read_upload, bytes(data), extension)
-    with lock:
-        expire()
-        if len(sessions) >= MAX_SESSIONS:
-            raise HTTPException(
-                429, "All workspaces active. Close a dataset or wait for expiry."
-            )
-        key = secrets.token_urlsafe(32)
-        sessions[key] = Workspace(frame)
-    log.info("Created workspace")
-    return dict(token=key, columns=list(frame), rows=len(frame))
+
+    def ingest():
+        raw = bytes(data)
+        ws = Workspace(
+            read_upload(raw, extension, options), owner, options=options.model_dump()
+        )
+        result = attach(ws, name)
+        try:
+            library.save(ws, raw, name, extension)
+        except Exception:
+            expire([ws.key])
+            raise
+        return result
+
+    return await run_in_threadpool(ingest)
+
+
+@app.post("/api/library/{key}/open")
+def reopen(key: str, owner=Depends(accounts.require)):
+    ws, name = library.load(owner, key)
+    return attach(ws, name)
+
+
+@app.delete("/api/library/{key}")
+def delete(key: str, owner=Depends(accounts.require)):
+    db.purge(owner, key)
+    expire([key])
+    return {"deleted": True}
 
 
 @app.delete("/api/session")
@@ -155,50 +266,34 @@ def close(authorization: str = Header(default=""), ws: Workspace = Depends(works
 
 @app.post("/api/analyze")
 def analyze(cfg: Settings, ws: Workspace = Depends(workspace)):
-    with lock:
-        if ws.cfg and cfg != ws.cfg:
-            raise HTTPException(409, "Start a new upload to change split or objective.")
-        if not ws.cfg:
-            parts = split(ws.source, cfg)
-            ws.before = assess(*parts, cfg)
-            ws.parts = parts
-            ws.cfg = cfg
-        return ws.before
+    with ws.mutex:
+        return ws.configure(cfg)
 
 
 @app.post("/api/preview")
 def preview(plan: Plan, ws: Workspace = Depends(workspace)):
-    with lock:
-        if not ws.cfg:
-            raise HTTPException(409, "Analyze first.")
+    with ws.mutex:
         ws.pending = ()
-        try:
-            train, test, model = execute(*ws.parts, ws.cfg, plan)
-            after = assess(train, test, ws.cfg)
-        except (TypeError, OverflowError, KeyError) as exc:
-            raise ValueError("Incompatible step or data type.") from exc
-        ticket = secrets.token_urlsafe(20)
-        ws.pending = (ticket, plan, after, train, test, model)
-        return dict(ticket=ticket, after=after)
+        ws.pending = ws.candidate(plan)
+        return dict(ticket=ws.pending[0], after=ws.pending[2])
 
 
 @app.post("/api/apply")
 def apply(ticket: str = Header(alias="X-Preview"), ws: Workspace = Depends(workspace)):
-    with lock:
-        if not ws.pending or ws.pending[0] != ticket:
-            raise HTTPException(409, "Preview again before applying.")
-        ws.applied = ws.pending
-        ws.pending = ()
-        _, plan, after, *_ = ws.applied
-        ws.history.append(
-            dict(
-                version=len(ws.history) + 1,
-                steps=plan.model_dump()["steps"],
-                rows=after["rows"],
-                score=after["score"],
-            )
-        )
-        return ws.history
+    with ws.mutex:
+        return ws.promote(ticket)
+
+
+@app.post("/api/restore/{number}")
+def restore(number: int, ws: Workspace = Depends(workspace)):
+    with ws.mutex:
+        return ws.restore(number)
+
+
+@app.delete("/api/versions/{number}")
+def retire(number: int, ws: Workspace = Depends(workspace)):
+    with ws.mutex:
+        return ws.delete_version(number)
 
 
 @app.post("/api/ask")
@@ -208,66 +303,172 @@ def ask(question: Question, ws: Workspace = Depends(workspace)):
     return {"answer": explain(ws.before, question)}
 
 
-@app.get("/api/export/{kind}")
-def export(
-    kind: Literal["clean", "test", "report", "history", "config", "bundle"],
+def selected(ws):
+    if not ws.parts:
+        raise HTTPException(409, "Analyze first.")
+    return ws.applied[3] if ws.applied else ws.parts[0]
+
+
+@app.get("/api/rows")
+def rows(
+    page: int = Query(0, ge=0, le=50000),
+    column: str = "",
+    q: str = "",
+    descending: bool = False,
     ws: Workspace = Depends(workspace),
 ):
-    with lock:
-        if not ws.applied:
-            raise HTTPException(409, "Apply a preview first.")
-        _, plan, after, train, test, model = ws.applied
-        files = {
-            "config.json": dict(
-                settings=ws.cfg.model_dump(),
-                steps=[
-                    {
-                        "action": o.action,
-                        "column": o.column,
-                        **({"value": o.value} if o.value else {}),
-                    }
-                    for o in plan.steps
-                ],
-            ),
-            "report.json": dict(
-                before=ws.before,
-                after=after,
-                formula="100 * complete cell fraction * distinct row fraction",
-            ),
-            "history.json": ws.history,
-        }
-        if kind == "test" and test is None:
-            raise HTTPException(409, "No holdout.")
+    frame = selected(ws)
+    if column in frame:
+        if q:
+            frame = frame.loc[
+                frame[column]
+                .astype("string")
+                .str.contains(q, regex=False, na=False, case=False)
+            ]
+        frame = frame.sort_values(column, ascending=not descending)
+    view = frame.iloc[page * 25 : (page + 1) * 25]
+    return dict(
+        rows=len(frame),
+        columns=list(frame),
+        sample=view.astype(object).where(view.notna(), None).values.tolist(),
+    )
 
-        def csv(frame):
-            return frame.to_csv(index=False).encode("utf-8-sig")
 
-        if kind == "bundle":
-            stream = BytesIO()
-            with ZipFile(stream, "w", ZIP_DEFLATED) as z:
-                for name, value in files.items():
-                    z.writestr(name, json.dumps(value, indent=2))
-                z.writestr("clean.csv", csv(train))
-                if test is not None:
-                    z.writestr("test.csv", csv(test))
-                buf = BytesIO()
-                joblib.dump(model, buf)
-                z.writestr("pipeline.joblib", buf.getvalue())
-            data, mime, name = stream.getvalue(), "application/zip", "doctor.zip"
-        elif kind in ("clean", "test"):
-            data, mime, name = (
-                csv(train if kind == "clean" else test),
-                "text/csv",
-                kind + ".csv",
-            )
-        else:
-            name = kind + ".json"
-            data, mime = json.dumps(files[name], indent=2), "application/json"
-        return Response(
-            data,
-            media_type=mime,
-            headers={"Content-Disposition": f'attachment; filename="{name}"'},
+@app.get("/api/contract")
+def contract(ws: Workspace = Depends(workspace)):
+    return ws.contract or propose(selected(ws)).model_dump()
+
+
+class Document(BaseModel):
+    text: str = Field(max_length=64000)
+    approve: bool = False
+    reference: str | None = None
+
+
+@app.post("/api/contract")
+def check_contract(doc: Document, ws: Workspace = Depends(workspace)):
+    with ws.mutex:
+        rule = load_contract(doc.text)
+        frame = selected(ws)
+        if doc.reference:
+            ref, _ = library.load(ws.owner, doc.reference)
+            if not ref.cfg:
+                ref.configure(Settings())
+            frame = selected(ref)
+        result = validate(frame, rule)
+        if doc.approve:
+            db.append(ws, "contract", rule.model_dump())
+            ws.contract = rule.model_dump()
+        db.append(
+            ws, "validation", dict(version=ws.head, reference=doc.reference, **result)
         )
+        ws.results["validation"] = result
+        return result
+
+
+@app.get("/api/events")
+def events(ws: Workspace = Depends(workspace)):
+    if not ws.owner:
+        raise HTTPException(401, "Sign in first.")
+    with db.transaction() as session:
+        records = session.scalars(
+            select(db.Record)
+            .where(db.Record.dataset == ws.key)
+            .order_by(db.Record.sequence.desc())
+            .limit(50)
+        )
+        return [
+            dict(kind=r.kind, sequence=r.sequence, created=r.created, payload=r.payload)
+            for r in records
+        ]
+
+
+@app.post("/api/evaluate")
+def evaluate(options: Experiment, ws: Workspace = Depends(workspace)):
+    with ws.mutex:
+        if not ws.applied:
+            raise HTTPException(409, "Apply an approved plan first.")
+        result = jobs.experiment(ws, ws.applied[1], options)
+        db.append(ws, "evaluation", dict(version=ws.head, **result))
+        ws.results["evaluation"] = result
+        return result
+
+
+@app.post("/api/drift")
+def drift(
+    reference: str = "",
+    version: int = 0,
+    current: int | None = None,
+    threshold: float = 0.2,
+    ws: Workspace = Depends(workspace),
+):
+    with ws.mutex:
+        ref = ws
+        if reference and reference != ws.key:
+            ref, _ = library.load(ws.owner, reference)
+            if not ref.cfg:
+                ref.configure(Settings())
+        result = compare(
+            jobs.frame(ref, version),
+            selected(ws) if current is None else jobs.frame(ws, current),
+            threshold,
+        )
+        db.append(
+            ws,
+            "drift",
+            dict(
+                reference=reference,
+                version=version,
+                current=current if current is not None else ws.head,
+                **result,
+            ),
+        )
+        ws.results["drift"] = result
+        return result
+
+
+@app.post("/api/jobs/{key}")
+def submit(key: str, task: jobs.Task, owner=Depends(accounts.require)):
+    return dict(id=jobs.submit(owner, key, task))
+
+
+@app.get("/api/jobs/{key}")
+def job_list(key: str, owner=Depends(accounts.require)):
+    with db.transaction() as session:
+        db.owned(session, owner, key)
+        items = session.scalars(
+            select(db.Job)
+            .where(db.Job.dataset == key)
+            .order_by(db.Job.created.desc())
+            .limit(30)
+        )
+        return [
+            dict(id=j.id, state=j.state, kind=j.request["kind"], created=j.created)
+            for j in items
+        ]
+
+
+@app.get("/api/job/{key}")
+def job(key: str, owner=Depends(accounts.require)):
+    with db.transaction() as session:
+        item = session.get(db.Job, key)
+        if not item:
+            raise HTTPException(404, "Unavailable job.")
+        db.owned(session, owner, item.dataset)
+        return dict(state=item.state, result=item.result)
+
+
+@app.delete("/api/job/{key}")
+def cancel(key: str, owner=Depends(accounts.require)):
+    job(key, owner)
+    jobs.finish(key, "cancelled")
+    return job(key, owner)
+
+
+@app.get("/api/export/{kind}")
+def export(kind: str, ws: Workspace = Depends(workspace)):
+    with ws.mutex:
+        return render(ws, kind)
 
 
 dist = Path(__file__).resolve().parents[2] / "frontend" / "dist"

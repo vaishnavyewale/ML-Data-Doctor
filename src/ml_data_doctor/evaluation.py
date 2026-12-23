@@ -146,7 +146,7 @@ def evaluate(
 ):
     if not cfg.target or len(raw) < 6 or len(raw) > 20000 or raw.size > 200000:
         raise ValueError(
-            "Use a supervised training set with 6?20,000 rows and up to 200,000 cells."
+            "Use a supervised training set with 6 to 20,000 rows and up to 200,000 cells."
         )
     cls = cfg.task == "classification"
     if cls and raw[cfg.target].nunique() > 30:

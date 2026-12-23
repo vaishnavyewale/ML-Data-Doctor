@@ -1,0 +1,180 @@
+"""Durable job status, local bounded execution or a dedicated RQ process."""
+
+import os
+import time
+from concurrent.futures import ThreadPoolExecutor
+from threading import Lock
+from typing import Literal
+
+from fastapi import HTTPException
+from prometheus_client import Counter, Gauge, Histogram
+from pydantic import BaseModel, Field
+from redis import Redis
+from rq import Queue, Worker
+from rq.serializers import JSONSerializer
+from sqlalchemy import select, update
+
+from . import database as db
+from .config import MAX_SECONDS
+from .drift import compare
+from .evaluation import Experiment, evaluate
+from .library import load
+from .preprocessing.engine import Plan, Settings
+
+URL = os.getenv("DOCTOR_REDIS")
+pool = ThreadPoolExecutor(1, thread_name_prefix="doctor")
+guard = Lock()
+duration = Histogram(
+    "doctor_operation_seconds", "Background operation duration", ["operation"]
+)
+queued = Histogram("doctor_queue_seconds", "Wait until work begins")
+finished = Counter("doctor_jobs", "Completed jobs", ["state"])
+active = Gauge("doctor_active_jobs", "Running processes")
+
+
+class Task(BaseModel):
+    kind: Literal["profile", "preprocess", "evaluation", "drift"]
+    settings: Settings
+    plan: Plan = Field(default_factory=lambda: Plan(steps=[]))
+    experiment: Experiment = Field(default_factory=Experiment)
+    reference: str | None = None
+    version: int = 0
+    referenceVersion: int = 0
+    threshold: float = Field(default=0.2, gt=0, le=1)
+
+
+def queue():
+    return Queue(
+        "doctor",
+        connection=Redis.from_url(URL, socket_connect_timeout=3),
+        serializer=JSONSerializer,
+    )
+
+
+def healthy():
+    return bool(Worker.all(connection=queue().connection)) if URL else True
+
+
+def finish(key, state, result=None):
+    with db.transaction() as session:
+        changed = session.execute(
+            update(db.Job)
+            .where(db.Job.id == key, db.Job.state.in_(["running", "queued"]))
+            .values(state=state, result=result)
+        )
+        if changed.rowcount:
+            finished.labels(state).inc()
+
+
+def perform(key):
+    with db.transaction() as session:
+        change = session.execute(
+            update(db.Job)
+            .where(db.Job.id == key, db.Job.state == "queued")
+            .values(state="running")
+        )
+        if not change.rowcount:
+            return
+        job = session.get(db.Job, key)
+        task = Task(**job.request)
+        owner = session.get(db.Dataset, job.dataset).owner
+        queued.observe(max(0, time.time() - job.created))
+    start = time.monotonic()
+
+    def check():
+        if time.monotonic() - start > MAX_SECONDS:
+            raise TimeoutError()
+        with db.transaction() as session:
+            if (
+                session.scalar(select(db.Job.state).where(db.Job.id == key))
+                != "running"
+            ):
+                raise InterruptedError()
+
+    try:
+        with active.track_inprogress(), duration.labels(task.kind).time():
+            ws, _ = load(owner, job.dataset)
+            report = ws.configure(task.settings)
+            check()
+            if task.kind == "profile":
+                result = report
+            elif task.kind == "preprocess":
+                result = ws.candidate(task.plan)[2]
+            elif task.kind == "drift":
+                ref, _ = load(owner, task.reference)
+                if not ref.cfg:
+                    ref.configure(Settings())
+                result = compare(
+                    frame(ref, task.referenceVersion),
+                    frame(ws, task.version),
+                    task.threshold,
+                )
+            else:
+                result = experiment(ws, task.plan, task.experiment, check)
+            check()
+            finish(key, "completed", result)
+    except InterruptedError:
+        finish(key, "cancelled")
+    except Exception:
+        finish(
+            key,
+            "failed",
+            {
+                "detail": "Check feature roles, fold support, schema and processing budget."
+            },
+        )
+
+
+def frame(ws, version):
+    return ws.materialize(version)[3] if version else ws.parts[0]
+
+
+def experiment(ws, plan, options, check=lambda: None):
+    if not ws.cfg or not ws.cfg.target:
+        raise ValueError("Choose a supervised split first.")
+    if ws.before["readiness"]["blockers"]:
+        raise ValueError(
+            "Resolve blocking leakage or integrity issues before evaluation."
+        )
+    return evaluate(ws.source.loc[ws.parts[0].index], ws.cfg, plan, options, check)
+
+
+def submit(owner, key, task):
+    payload = task.model_dump(mode="json")
+    with guard, db.transaction() as session:
+        db.owned(session, owner, key)
+        if task.kind == "drift":
+            db.owned(session, owner, task.reference)
+        pending = list(
+            session.scalars(
+                select(db.Job).where(db.Job.state.in_(["queued", "running"]))
+            )
+        )
+        for item in pending:
+            if item.dataset == key and item.request == payload:
+                return item.id
+        if len(pending) >= 12:
+            raise HTTPException(429, "Queue full.")
+        job_id = db.uid()
+        session.add(db.Job(id=job_id, dataset=key, request=payload, state="queued"))
+    try:
+        if URL:
+            queue().enqueue(perform, job_id, job_timeout=MAX_SECONDS, result_ttl=0)
+        else:
+            pool.submit(perform, job_id)
+    except Exception as exc:
+        finish(job_id, "failed")
+        raise HTTPException(503, "Queue unavailable.") from exc
+    return job_id
+
+
+def stale():
+    with db.transaction() as session:
+        session.execute(
+            update(db.Job)
+            .where(
+                db.Job.state.in_(["running", "queued"]),
+                db.Job.updated < time.time() - MAX_SECONDS * 14,
+            )
+            .values(state="failed")
+        )

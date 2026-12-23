@@ -8,7 +8,8 @@ import joblib
 
 from .config import MAX_BYTES
 from .preprocessing.engine import Plan, Settings, execute, split
-from .profiler.upload import read_upload
+from .profiler.advanced import fingerprint
+from .profiler.upload import Options, read_upload
 from .validation.compare import assess
 
 
@@ -16,16 +17,24 @@ def replay(source: Path, config: Path, destination: Path) -> None:
     """Write to a new directory only. Refitting is distinct from inference."""
     if source.stat().st_size > MAX_BYTES:
         raise ValueError("Source exceeds upload budget.")
-    df = read_upload(source.read_bytes(), source.suffix.lower())
     options = json.loads(config.read_text(encoding="utf-8"))
+    if options.pop("format", 1) not in (1, 2):
+        raise ValueError("Unsupported recipe.")
+    df = read_upload(
+        source.read_bytes(), source.suffix.lower(), Options(**options.pop("input", {}))
+    )
+    if options.pop("fingerprint", fingerprint(df)) != fingerprint(df):
+        raise ValueError("Source mismatch.")
     cfg = Settings.model_validate(options.pop("settings"))
     plan = Plan.model_validate(options)
     train, test, model = execute(*split(df, cfg), cfg, plan)
     report = assess(train, test, cfg)
     destination.mkdir(exist_ok=False)
-    train.to_csv(destination / "clean.csv", index=False, encoding="utf-8-sig")
+    from .exports import csv
+
+    (destination / "clean.csv").write_bytes(csv(train))
     if test is not None:
-        test.to_csv(destination / "test.csv", index=False, encoding="utf-8-sig")
+        (destination / "test.csv").write_bytes(csv(test))
     (destination / "after.json").write_text(
         json.dumps(report, indent=2), encoding="utf-8"
     )
