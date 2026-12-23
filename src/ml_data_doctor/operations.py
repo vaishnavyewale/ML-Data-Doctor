@@ -9,13 +9,21 @@ from uuid import uuid4
 
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import JSONResponse, Response
-from prometheus_client import CONTENT_TYPE_LATEST, Counter, Histogram, generate_latest
-from sqlalchemy import text
+from prometheus_client import (
+    CONTENT_TYPE_LATEST,
+    Counter,
+    Gauge,
+    Histogram,
+    generate_latest,
+)
+from sqlalchemy import func, select, text
 
 from . import database as db
 from . import jobs, storage
 
 router = APIRouter()
+stored = Gauge("doctor_stored_jobs", "Retained jobs across workers", ["state"])
+worker = Gauge("doctor_worker_available", "Configured execution backend available")
 requests = Counter("doctor_requests", "HTTP requests", ["operation", "status"])
 latency = Histogram("doctor_http_seconds", "HTTP time to headers", ["operation"])
 buckets: dict[tuple[str, bool], deque[float]] = {}
@@ -89,4 +97,13 @@ def ready():
 def metrics(request: Request):
     if os.getenv("DOCTOR_METRICS") != "1":
         raise HTTPException(404, "Disabled")
+    with db.transaction() as session:
+        counts = dict(
+            session.execute(
+                select(db.Job.state, func.count()).group_by(db.Job.state)
+            ).all()
+        )
+    for state in ("queued", "running", "failed", "completed", "cancelled"):
+        stored.labels(state).set(counts.get(state, 0))
+    worker.set(int(jobs.healthy()))
     return Response(generate_latest(), headers={"Content-Type": CONTENT_TYPE_LATEST})

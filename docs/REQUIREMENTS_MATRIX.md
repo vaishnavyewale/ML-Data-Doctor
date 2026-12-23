@@ -34,3 +34,6 @@ DEP-02 | Verified locally. Resumed 4aca0db with 55 backend tests passing (89% st
 
 
 ENV-03 / PDF-12 / ML-07 | Verified on Windows. Original .venv preserved. External ~/.venvs/ml-data-doctor uses requirements-dev.lock, ignored VS Code interpreter setting and Playwright external test paths. 60 tests passed with 89% statement coverage, 1 component and 3 browser passes, production build passed. Synthetic API reports rendered independently (1 quality, 2 readiness, 4 drift, 13 evaluation pages). Corrected stream typing, mypy passed. Four tests reject derived features from excluded roles. Next verify service diagnostics and Compose.
+
+
+OPS-19 / CI-23 | In progress. Compose, worker, Grafana provisioning, smoke script and verify.yml added. YAML and dashboard JSON parsed, metrics gating tested. 61 backend tests passed (89%), Ruff, pip check and pip-audit passed. Docker CLI unavailable here. Service runtime, Linux migration and remote CI remain unverified.

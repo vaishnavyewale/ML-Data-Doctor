@@ -1,0 +1,6 @@
+apiVersion: 1
+providers:
+  - name: Doctor
+    type: file
+    options:
+      path: /var/lib/doctor-dashboards

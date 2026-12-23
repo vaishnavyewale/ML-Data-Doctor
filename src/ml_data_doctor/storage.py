@@ -13,7 +13,10 @@ BUCKET = os.getenv("DOCTOR_BUCKET")
 def remote():
     import boto3
 
-    return boto3.client("s3", endpoint_url=os.getenv("DOCTOR_ENDPOINT"))
+    endpoint = os.getenv("DOCTOR_ENDPOINT")
+    if not endpoint:
+        raise RuntimeError("Configure a private object storage endpoint.")
+    return boto3.client("s3", endpoint_url=endpoint)
 
 
 def put(key: str, data: bytes):

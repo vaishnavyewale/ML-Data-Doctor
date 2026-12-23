@@ -1,0 +1,94 @@
+name: ml-data-doctor
+x-app: &app
+  build: .
+  image: ml-data-doctor:local
+  init: true
+  mem_limit: 2g
+  cpus: 2
+  security_opt: ["no-new-privileges:true"]
+  environment:
+    DOCTOR_DATABASE: postgresql+pg8000://doctor:${DB_PASSWORD:?Run scripts/setup.ps1}@db:5432/doctor
+    DOCTOR_REDIS: redis://queue:6379/0
+    DOCTOR_REQUIRE_LOGIN: "1"
+    DOCTOR_REGISTRATION: ${DOCTOR_REGISTRATION:-0}
+    DOCTOR_TTL: ${DOCTOR_TTL:-1800}
+    DOCTOR_MAX_BYTES: ${DOCTOR_MAX_BYTES:-5242880}
+    DOCTOR_RETENTION_DAYS: ${DOCTOR_RETENTION_DAYS:-30}
+    DOCTOR_HOSTS: 127.0.0.1,localhost,app
+    DOCTOR_METRICS: "1"
+    DOCTOR_BUCKET: ${DOCTOR_BUCKET:-}
+    DOCTOR_ENDPOINT: ${DOCTOR_ENDPOINT:-}
+    AWS_ACCESS_KEY_ID: ${AWS_ACCESS_KEY_ID:-}
+    AWS_SECRET_ACCESS_KEY: ${AWS_SECRET_ACCESS_KEY:-}
+    AWS_DEFAULT_REGION: ${AWS_DEFAULT_REGION:-us-east-1}
+    AWS_EC2_METADATA_DISABLED: "true"
+  volumes: [objects:/var/lib/doctor]
+services:
+  db:
+    image: postgres:17-bookworm
+    environment:
+      POSTGRES_DB: doctor
+      POSTGRES_USER: doctor
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?Set DB_PASSWORD}
+    volumes: [database:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD","pg_isready","-U","doctor"]
+      interval: 5s
+      timeout: 4s
+      retries: 20
+  queue:
+    image: redis:7.4-alpine
+    command: ["redis-server","--appendonly","yes","--maxmemory","256mb","--maxmemory-policy","noeviction"]
+    volumes: [queue-data:/data]
+    healthcheck:
+      test: ["CMD","redis-cli","ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+  migrate:
+    <<: *app
+    depends_on:
+      db: {condition: service_healthy}
+    command: ["python","-m","alembic","upgrade","head"]
+    healthcheck: {disable: true}
+  worker:
+    <<: *app
+    depends_on:
+      migrate: {condition: service_completed_successfully}
+      queue: {condition: service_healthy}
+    command: ["python","-m","ml_data_doctor.worker"]
+    stop_grace_period: 100s
+    healthcheck:
+      test: ["CMD","python","-c","from ml_data_doctor.jobs import healthy; raise SystemExit(int(not healthy()))"]
+      start_period: 30s
+  app:
+    <<: *app
+    depends_on:
+      worker: {condition: service_healthy}
+    ports: ["127.0.0.1:8000:8000"]
+  prometheus:
+    image: prom/prometheus:v3.5.0
+    profiles: [monitoring]
+    volumes:
+      - ./ops/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - telemetry:/prometheus
+  grafana:
+    image: grafana/grafana:12.1.1
+    profiles: [monitoring]
+    depends_on: [prometheus]
+    environment:
+      GF_SECURITY_ADMIN_PASSWORD: ${DASHBOARD_PASSWORD:?Set DASHBOARD_PASSWORD}
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
+    volumes:
+      - ./ops/provisioning:/etc/grafana/provisioning:ro
+      - ./ops/dashboards:/var/lib/doctor-dashboards:ro
+      - graphs:/var/lib/grafana
+    ports: ["127.0.0.1:3000:3000"]
+volumes:
+  objects: {}
+  database: {}
+  queue-data: {}
+  telemetry: {}
+  graphs: {}
