@@ -29,3 +29,6 @@ Paused by owner during phase 15 browser integration and phase 18 dependency revi
 
 ## Dependency checkpoint
 PyArrow 23.0.1 installed, pinned in requirements.txt and passed import and a two-row Parquet smoke test. psutil 7.2.2 installed locally for later measurements only. Pillow remained 13.0.0. Full audit and full test rerun after the upgrade still pending.
+
+
+DEP-02 | Verified locally. Resumed 4aca0db with 55 backend tests passing (89% statements), 3 browser and 1 component tests passing, build, Ruff and mypy successful. Replaced ReportLab with pypdf in exports.py. tests/test_reports.py passed separately. pip check, pip-audit and npm audit clean on installed environments. Universal lock installation pending CI.

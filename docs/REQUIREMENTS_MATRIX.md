@@ -28,3 +28,6 @@ Status covers each whole phase. Listed test evidence applies only to exercised p
 |28–29|Independent release review and scorecard|Not started|Pending|None|Complete after integration|
 |30|Recovery log|Implemented|PROGRESS.md, this file|Local checkpoint|Update at each milestone|
 |31|Final delivery|Not started|Pending|None|Final report and tutor handoff|
+
+
+DEP-02 | Verified locally. Resumed 4aca0db with 55 backend tests passing (89% statements), 3 browser and 1 component tests passing, build, Ruff and mypy successful. Replaced ReportLab with pypdf in exports.py. tests/test_reports.py passed separately. pip check, pip-audit and npm audit clean on installed environments. Universal lock installation pending CI.

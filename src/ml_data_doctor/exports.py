@@ -10,7 +10,6 @@ import joblib
 import yaml
 from fastapi import HTTPException
 from fastapi.responses import Response
-from reportlab.pdfgen.canvas import Canvas
 
 from .contracts import propose
 from .profiler.advanced import fingerprint
@@ -34,29 +33,48 @@ def csv(frame):
     return safe(frame).to_csv(index=False).encode("utf-8-sig")
 
 
-def pdf(title, content):
-    buf = BytesIO()
-    canvas = Canvas(buf, pagesize=(612, 792))
-    y = 720
+def pdf(title: str, content: dict) -> bytes:
+    """Render paginated text with literal hex operands and no external resources."""
+    from pypdf import PdfWriter
+    from pypdf.generic import DecodedStreamObject, DictionaryObject, NameObject
 
-    def header():
-        canvas.setFont("Helvetica-Bold", 16)
-        canvas.drawString(34, 750, "ML Data Doctor / " + title)
-        canvas.setFont("Courier", 9)
+    writer = PdfWriter()
+    font = DictionaryObject(
+        {
+            NameObject("/Type"): NameObject("/Font"),
+            NameObject("/Subtype"): NameObject("/Type1"),
+            NameObject("/BaseFont"): NameObject("/Courier"),
+        }
+    )
+    lines = []
+    for key, value in content.items():
+        lines.append(key.upper())
+        for line in json.dumps(
+            value, indent=2, ensure_ascii=True, allow_nan=False
+        ).splitlines():
+            lines.extend(textwrap.wrap(line, 96, replace_whitespace=True))
+        lines.append("")
 
-    header()
-    for line in json.dumps(
-        content, indent=2, ensure_ascii=True, allow_nan=False
-    ).splitlines():
-        for part in textwrap.wrap(line, 95, replace_whitespace=True):
-            if y < 40:
-                canvas.showPage()
-                header()
-                y = 720
-            canvas.drawString(34, y, part)
-            y -= 12
-    canvas.save()
-    return buf.getvalue()
+    def literal(text):
+        return "<" + text.encode("ascii").hex() + "> Tj"
+
+    for start in range(0, max(1, len(lines)), 52):
+        page = writer.add_blank_page(width=612, height=792)
+        page[NameObject("/Resources")] = DictionaryObject(
+            {NameObject("/Font"): DictionaryObject({NameObject("/F1"): font})}
+        )
+        commands = [
+            "BT /F1 16 Tf 38 744 Td",
+            literal("ML Data Doctor / " + title.title() + " / " + str(start // 52 + 1)),
+            "/F1 9 Tf 13 TL 0 -28 Td",
+        ]
+        commands.extend(literal(line) + " T*" for line in lines[start : start + 52])
+        stream = DecodedStreamObject()
+        stream.set_data(("\n".join(commands) + "\nET").encode("ascii"))
+        page.replace_contents(stream)
+    result = BytesIO()
+    writer.write(result)
+    return result.getvalue()
 
 
 SCRIPT = '''"""Extract the entire bundle and install requirements.txt. Never load untrusted pickle files."""
