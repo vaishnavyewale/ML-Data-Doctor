@@ -27,3 +27,14 @@ data/processed/*
 .vscode/
 .DS_Store
 Thumbs.db
+node_modules/
+dist/
+test-results/
+playwright-report/
+.ruff_cache/
+*.log
+reports/*
+*.joblib
+*.csv
+*.xlsx
+!.env.example
