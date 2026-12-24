@@ -1,4 +1,5 @@
 import { test, expect } from "@playwright/test";
+import { readFile } from "node:fs/promises";
 test("library, analysis, version, evaluation, drift and contracts", async ({
   page,
 }, info) => {
@@ -47,4 +48,9 @@ test("library, analysis, version, evaluation, drift and contracts", async ({
   await button("Open").click();
   await button("Compare & export").click();
   await expect(page.getByText("Download applied version 1")).toBeVisible();
+  const download = page.waitForEvent("download");
+  await button("quality.pdf").click();
+  const pdf = await readFile(await (await download).path());
+  expect(pdf.subarray(0, 5).toString()).toBe("%PDF-");
+  expect(pdf.toString("latin1").trimEnd().endsWith("%%EOF")).toBe(true);
 });

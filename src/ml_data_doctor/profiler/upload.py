@@ -177,6 +177,16 @@ def read_upload(
         raise ValueError("Check the format, sheet name and record structure.") from exc
 
 
+def protected(values: pd.Series) -> bool:
+    """Keep padded codes and mantissas beyond 15 significant digits as text."""
+    text = values.str.strip()
+    digits = text.str.split("[eE]", n=1).str[0].str.replace(".", "", regex=False)
+    return bool(
+        text.str.match(r"^[+-]?0\d").any()
+        or digits.str.lstrip("+-0").str.len().gt(15).any()
+    )
+
+
 def infer(train: pd.DataFrame, test: pd.DataFrame | None, keep=()) -> tuple:
     """Infer on train only. Fail closed when a holdout violates a numeric schema."""
     a = train.copy()
@@ -185,7 +195,7 @@ def infer(train: pd.DataFrame, test: pd.DataFrame | None, keep=()) -> tuple:
         if c in keep:
             continue
         observed = s.dropna().astype("string")
-        if observed.empty or observed.str.match(r"^[+-]?(0\d|\d{16,}$)").any():
+        if observed.empty or protected(observed):
             continue
         parsed = pd.to_numeric(s, errors="coerce")
         if parsed.notna().sum() != len(observed):
@@ -193,14 +203,7 @@ def infer(train: pd.DataFrame, test: pd.DataFrame | None, keep=()) -> tuple:
         for part in (a, b):
             if part is None:
                 continue
-            if (
-                part is not a
-                and part[c]
-                .dropna()
-                .astype("string")
-                .str.match(r"^[+-]?(0\d|\d{16,}$)")
-                .any()
-            ):
+            if part is not a and protected(part[c].dropna().astype("string")):
                 raise ValueError(
                     "Holdout contains possible identifiers. Keep this column as text."
                 )
