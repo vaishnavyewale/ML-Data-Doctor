@@ -1,3 +1,4 @@
+import { Box, fmt } from "./Visuals";
 import { useState } from "react";
 import type { Profile } from "./client";
 export function Metrics({ p, base }: { p: Profile; base?: Profile }) {
@@ -16,7 +17,7 @@ export function Metrics({ p, base }: { p: Profile; base?: Profile }) {
           "Columns",
           "Missing cells",
           "Duplicate rows",
-          "Quality / 100",
+          "Completeness × uniqueness",
         ].map((name, i) => (
           <article key={name}>
             <small>{name}</small>
@@ -104,30 +105,70 @@ export function Explore({ p }: { p: Profile }) {
         <p>
           {c.dtype} · {c.unique} unique · {c.missing} missing
         </p>
-        <div className="flex gap-2 flex-wrap mb-4">
-          {Object.entries(c.stats).map(([k, v]) => (
-            <small key={k}>
-              {k} <b>{+v.toPrecision(5)}</b>
-            </small>
-          ))}
-        </div>
-        <h3>{c.numeric ? "Histogram" : "Top labels"}</h3>
-        {!c.bins.length && <p>No observed values.</p>}
-        {c.bins.map(([label, n]) => (
-          <div
-            key={label}
-            className="bar"
-            title={label + " · " + n + " observations"}
-          >
-            <span>{label}</span>
-            <meter
-              min={0}
-              max={Math.max(...c.bins.map((x) => x[1]))}
-              value={n}
-            />
-            <b>{n}</b>
-          </div>
-        ))}
+        {c.role === "identifier" ? (
+          <p className="warning">
+            Protected identifier · {c.repeated} repeated entries beyond the
+            first occurrence · {c.formats} distinct code lengths. Check
+            inconsistent lengths against source records. Kept in exports and
+            excluded from model inputs.
+          </p>
+        ) : (
+          <>
+            {c.numeric && (
+              <>
+                <p>
+                  Mean {fmt(c.stats.mean)} · Median {fmt(c.stats["50%"])} ·{" "}
+                  {p.issues.find(
+                    (i) => i.kind === "outliers" && i.column === c.name,
+                  )?.count ?? 0}{" "}
+                  outside IQR fences
+                </p>
+                <Box stats={c.stats} />
+              </>
+            )}
+            <details>
+              <summary>Advanced statistics</summary>
+              <p>
+                Standard deviation measures spread in column units. Variance is
+                its square. IQR spans the 25th to 75th percentiles. Skew
+                describes asymmetry and kurtosis describes tail weight.
+              </p>
+              <div className="flex gap-2 flex-wrap mb-4">
+                {Object.entries(c.stats).map(([k, v]) => (
+                  <small key={k}>
+                    {k} <b>{+v.toPrecision(5)}</b>
+                  </small>
+                ))}
+              </div>
+            </details>
+            <h3>{c.numeric ? "Histogram" : "Most Common Values"}</h3>
+            {!c.bins.length && <p>No observed values.</p>}
+            {c.bins.map(([label, n]) => (
+              <div
+                key={label}
+                className="bar"
+                title={label + " · " + n + " observations"}
+              >
+                <span>
+                  {c.numeric
+                    ? label
+                        .split(" – ")
+                        .map((x) => fmt(Number(x)))
+                        .join(" – ")
+                    : label}
+                </span>
+                <meter
+                  min={0}
+                  max={Math.max(...c.bins.map((x) => x[1]))}
+                  value={n}
+                />
+                <b>
+                  {n} ({((100 * n) / p.rows).toFixed(1)}%)
+                </b>
+              </div>
+            ))}
+          </>
+        )}
       </article>
     </div>
   );

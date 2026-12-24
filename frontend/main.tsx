@@ -10,6 +10,12 @@ import {
 } from "./client";
 import { Metrics, Sample, Explore } from "./Profile";
 import "./style.css";
+import { Changes, available, Impact } from "./Preparation";
+import { Help } from "./Help";
+import { Overview } from "./Visuals";
+const Relationships = lazy(() =>
+  import("./Relationships").then((m) => ({ default: m.Relationships })),
+);
 import { Library, ImportOptions } from "./Library";
 import { lazy, Suspense } from "react";
 const Readiness = lazy(() =>
@@ -50,12 +56,104 @@ const actions: Record<string, string> = {
 };
 const demo =
   "age,city,visits,renewed\n22,Pune,3,yes\n35,Mumbai,7,no\n,Pune,4,yes\n28,pune,2,no\n28,pune,2,no\n42,Delhi,64,yes\n33,Delhi,5,yes\n31,Mumbai,2,no\n38,Pune,5,no\n25,Delhi,3,yes";
+function Activity({
+  token,
+  run,
+}: {
+  token: string;
+  run: import("./client").Runner;
+}) {
+  const [events, set] = useState("");
+  return (
+    <article>
+      <h2>Activity History</h2>
+      <button
+        type="button"
+        onClick={() =>
+          run("Loading events", async () =>
+            set(JSON.stringify(await call("events", token), null, 2)),
+          )
+        }
+      >
+        View recent events
+      </button>
+      {events && <pre>{events}</pre>}
+    </article>
+  );
+}
+function Navigation({
+  tab,
+  findings,
+  count,
+  visit,
+}: {
+  tab: number;
+  findings: number;
+  count: number;
+  visit: (i: number) => void;
+}) {
+  const items = [
+    "Overview",
+    "Column Analysis",
+    "Review Issues · " + findings,
+    "Feature Preparation · " + count,
+    "Compare & export",
+    "ML Readiness",
+    "Data Table",
+    "Experiments",
+    "Data Changes & Drift",
+    "Data Validation Rules",
+    "Background Tasks",
+    "Help",
+    "Feature Relationships",
+    "Activity History",
+    "Processing Plan",
+  ];
+  const groups: [string, number[]][] = [
+    ["Overview", [0]],
+    ["Explore Data", [6, 1, 12]],
+    ["Data Preparation", [2, 3, 14]],
+    ["Compare & export", [4]],
+    ["ML Readiness", [5]],
+    ["Advanced Tools", [7, 8, 9, 10, 13]],
+    ["Help", [11]],
+  ];
+  const entry = (i: number) => (
+    <button
+      type="button"
+      key={i}
+      aria-pressed={i === tab}
+      onClick={() => visit(i)}
+    >
+      {items[i]}
+    </button>
+  );
+  return (
+    <nav aria-label="Dataset workspace">
+      {groups.map(([name, children]) =>
+        children.length === 1 ? (
+          entry(children[0])
+        ) : (
+          <details
+            key={name}
+            open={children.includes(tab) || window.innerWidth >= 800}
+          >
+            <summary>{name}</summary>
+            <div className="navgroup">{children.map(entry)}</div>
+          </details>
+        ),
+      )}
+    </nav>
+  );
+}
+
 function App() {
   const [info, setInfo] = useState<{
     maxBytes: number;
     ttl: number;
     assistant: boolean;
   }>();
+  const [originalFile, remember] = useState<File>();
   const [source, save] = useState<Upload>(),
     [file, name] = useState(""),
     [busy, wait] = useState(""),
@@ -88,9 +186,20 @@ function App() {
     [future, exclude] = useState(""),
     [preserve, keep] = useState("");
   const [confirmed, confirmAvailability] = useState(false);
+  const [override, overrideKeys] = useState(""),
+    [seed, setSeed] = useState(42),
+    [shuffle, setShuffle] = useState(true),
+    [stratify, setStratify] = useState(true);
   function setup() {
     return {
       task,
+      seed,
+      shuffle,
+      stratify,
+      feature_overrides: override
+        .split(",")
+        .map((s) => s.trim())
+        .filter(Boolean),
       target: target || null,
       availability_confirmed: confirmed,
       holdout: target ? holdout : 0,
@@ -121,7 +230,7 @@ function App() {
       choose(v.settings.task);
       protect(v.settings.target || "");
       report(v.before);
-      select(v.columns.find((x) => x !== v.settings?.target) || "");
+      select(v.before.columns.find((c) => c.role === "feature")?.name ?? "");
       plan(v.history.find((x) => x.version === v.head)?.steps || []);
       if (v.after) show({ ticket: "", after: v.after });
     }
@@ -170,7 +279,7 @@ function App() {
     }
   }
   function upload(f: File) {
-    run("Checking file", async () => {
+    return run("Checking file", async () => {
       const ext = f.name.slice(f.name.lastIndexOf(".")).toLowerCase();
       if (
         ![".csv", ".xlsx", ".parquet"].includes(ext) ||
@@ -193,10 +302,26 @@ function App() {
           f.name === "Example.csv" ? {} : options,
         ),
       );
+      remember(f);
       name(f.name);
     });
   }
   function edit(next: Step[]) {
+    if (p) {
+      const problem = next.find(
+        (s, i) => !available(p, next.slice(0, i), s.column ?? "", s.action),
+      );
+      if (problem && next.length >= steps.length) {
+        fail(
+          "Check " +
+            problem.action +
+            " on " +
+            (problem.column ?? "rows") +
+            ". Review role, type and earlier steps.",
+        );
+        return;
+      }
+    }
     plan(next);
     show(undefined);
     fail("");
@@ -210,8 +335,18 @@ function App() {
     }
     edit(step.action === "deduplicate" ? [step, ...steps] : [...steps, step]);
   }
-  const features = source?.columns.filter((x) => x !== target) ?? [];
+
   const after = preview?.after;
+  const features = source?.columns.filter((x) => x !== target) ?? [];
+  const allowed = Object.keys(actions).filter(
+    (a) => p && available(p, steps, feature, a),
+  );
+  const operation = allowed.includes(action) ? action : (allowed[0] ?? "");
+  const needsReview = steps.some((s) =>
+    ["clip", "numeric", "drop", "rare", "normalize", "deduplicate"].includes(
+      s.action,
+    ),
+  );
   return (
     <>
       <header>
@@ -395,6 +530,47 @@ function App() {
                     </select>
                   </label>
                   <label>
+                    Custom test fraction
+                    <input
+                      type="number"
+                      min="0.01"
+                      max="0.5"
+                      step="0.01"
+                      value={holdout}
+                      onChange={(e) => split(+e.target.value)}
+                    />
+                  </label>
+                  <label>
+                    Random seed
+                    <input
+                      type="number"
+                      min="0"
+                      max="2147483647"
+                      value={seed}
+                      onChange={(e) => setSeed(+e.target.value)}
+                    />
+                  </label>
+                  {!role && (
+                    <label>
+                      <input
+                        type="checkbox"
+                        checked={shuffle}
+                        onChange={(e) => setShuffle(e.target.checked)}
+                      />{" "}
+                      Shuffle before splitting
+                    </label>
+                  )}
+                  {!role && shuffle && task === "classification" && (
+                    <label>
+                      <input
+                        type="checkbox"
+                        checked={stratify}
+                        onChange={(e) => setStratify(e.target.checked)}
+                      />{" "}
+                      Preserve class proportions
+                    </label>
+                  )}
+                  <label>
                     Feature provenance
                     <select
                       value={confirmed ? "yes" : "unknown"}
@@ -410,8 +586,9 @@ function App() {
                     </select>
                   </label>
                   <p>
-                    Only training rows inform summaries and fitted steps. Seed
-                    42. Confirm the split respects prediction time and entities.
+                    Training rows determine fitted parameters. Cross-validation
+                    splits training again. The test partition stays reserved for
+                    independent assessment.
                   </p>
                 </>
               ) : (
@@ -478,6 +655,17 @@ function App() {
                     <input value={ids} onChange={(e) => mark(e.target.value)} />
                   </label>
                   <label>
+                    Override inferred identifiers (comma-separated names)
+                    <input
+                      value={override}
+                      onChange={(e) => overrideKeys(e.target.value)}
+                    />
+                    <small>
+                      Only override a false detection. Training on keys can leak
+                      identity. Numeric conversion can discard padding.
+                    </small>
+                  </label>
+                  <label>
                     Keep as text · comma list
                     <input
                       value={preserve}
@@ -505,9 +693,24 @@ function App() {
                 }
                 onClick={() =>
                   run("Profiling", async () => {
-                    report(await call<Profile>("analyze", token, setup()));
+                    if (
+                      override.trim() &&
+                      !window.confirm(
+                        "Allow these columns as features? Verify they are measurements, not record keys.",
+                      )
+                    )
+                      return;
+                    const analysis = await call<Profile>(
+                      "analyze",
+                      token,
+                      setup(),
+                    );
+                    report(analysis);
                     context(setup());
-                    select(features[0] || "");
+                    select(
+                      analysis.columns.find((c) => c.role === "feature")
+                        ?.name ?? "",
+                    );
                   })
                 }
               >
@@ -528,34 +731,66 @@ function App() {
                 </small>
                 <h1>{file}</h1>
               </div>
-              <nav>
-                {[
-                  "Overview",
-                  "Columns",
-                  "Findings · " + p.issues.length,
-                  "Prepare · " + steps.length,
-                  "Compare & export",
-                  "Readiness",
-                  "Data table",
-                  "Experiments",
-                  "Drift",
-                  "Contracts",
-                  "Jobs",
-                  "Help",
-                ].map((x, i) => (
-                  <button
-                    type="button"
-                    key={x}
-                    aria-pressed={i === tab}
-                    onClick={() => {
-                      go(i);
-                      fail("");
-                    }}
-                  >
-                    {x}
-                  </button>
-                ))}
-              </nav>
+              <Navigation
+                tab={tab}
+                findings={p.issues.length}
+                count={steps.length}
+                visit={(i) => {
+                  go(i);
+                  fail("");
+                }}
+              />
+              {[2, 3, 14, 5, 7, 10].includes(tab) && (
+                <details open={!target && [7, 10].includes(tab)}>
+                  <summary>
+                    ML objective · {task} {target} · {p.rows} training /{" "}
+                    {p.heldOut} held out
+                  </summary>
+                  <p>
+                    {target
+                      ? "Split method: " +
+                        p.readiness.strategy +
+                        ". Only the training partition enters cross-validation."
+                      : "To run experiments, choose classification or regression, a target and a test fraction before analysis. Apply a preview to create a version."}{" "}
+                    Split changes require a fresh analysis of the original
+                    records.
+                  </p>
+                  {originalFile ? (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (
+                          !window.confirm(
+                            "Start a fresh analysis from the original file? Saved versions stay in the library. Unsaved work and guest versions in this workspace will close.",
+                          )
+                        )
+                          return;
+                        run("Closing analysis", async () => {
+                          await call("session", token);
+                          report(undefined);
+                          save(undefined);
+                          activate(0);
+                          show(undefined);
+                          record([]);
+                          plan([]);
+                          reject([]);
+                          go(0);
+                          await upload(originalFile);
+                        });
+                      }}
+                    >
+                      Configure a new objective
+                    </button>
+                  ) : (
+                    <p>
+                      Close this dataset and upload the original file to choose
+                      another objective.
+                    </p>
+                  )}
+                </details>
+              )}
+              {tab === 12 && <Relationships p={p} token={token} run={run} />}
+              {tab === 13 && <Activity token={token} run={run} />}
               {tab === 5 && (
                 <Readiness
                   p={head && preview && !preview.ticket ? preview.after : p}
@@ -578,12 +813,13 @@ function App() {
               {tab === 11 && (
                 <article>
                   <h2>Workspace guide</h2>
+                  <Help />
                   <p>
-                    Review your original profile and check readiness. Add steps
-                    in Findings or Prepare. Preview changes before approving a
+                    Review the profile and readiness. Add steps in Review Issues
+                    or Feature Preparation. Preview changes before approving a
                     version. Every recipe starts with original data. The active
-                    version supplies Data table, Contracts, Drift and
-                    Experiments.
+                    version supplies Data Table, Data Validation Rules, Data
+                    Changes & Drift and Experiments.
                   </p>
                   <p>
                     Exploration fits all rows. Choose a supervised objective
@@ -600,6 +836,7 @@ function App() {
               {tab === 0 && (
                 <>
                   <Metrics p={p} />
+                  <Overview p={p} />
                   <Sample
                     p={p}
                     title={
@@ -647,7 +884,9 @@ function App() {
                         <small>
                           {i.column || "Dataset"} · {i.count}
                         </small>
-                        <h3>{i.kind}</h3>
+                        <h3>
+                          {i.kind} · {i.risk}
+                        </h3>
                         <small>
                           {i.severity} ·{" "}
                           {i.percent === null
@@ -672,7 +911,15 @@ function App() {
                               {i.action && (
                                 <button
                                   type="button"
-                                  disabled={active}
+                                  disabled={
+                                    active ||
+                                    !available(
+                                      p,
+                                      steps,
+                                      i.column ?? "",
+                                      i.action ?? "",
+                                    )
+                                  }
                                   onClick={() =>
                                     i.action &&
                                     add({ action: i.action, column: i.column })
@@ -729,61 +976,99 @@ function App() {
                   )}
                 </>
               )}
-              {tab === 3 && (
+              {(tab === 3 || tab === 14) && (
                 <div className="grid md:grid-cols-2 gap-5">
-                  <article className="space-y-4">
-                    <h2>Add a transformation</h2>
-                    <label>
-                      Operation
-                      <select
-                        value={action}
-                        onChange={(e) => pick(e.target.value)}
-                      >
-                        {Object.keys(actions).map((a) => (
-                          <option key={a}>{a}</option>
-                        ))}
-                      </select>
-                    </label>
-                    {action !== "deduplicate" && (
+                  {tab === 3 && (
+                    <article className="space-y-4">
+                      <h2>Feature Preparation</h2>
                       <label>
                         Feature
                         <select
                           value={feature}
-                          onChange={(e) => select(e.target.value)}
+                          onChange={(e) => {
+                            select(e.target.value);
+                            parameterize("");
+                            pick("");
+                          }}
                         >
-                          {features.map((x) => (
-                            <option key={x}>{x}</option>
+                          {p.columns.map((c) => (
+                            <option
+                              key={c.name}
+                              value={c.name}
+                              disabled={c.role !== "feature"}
+                            >
+                              {c.name} · {c.role}
+                            </option>
                           ))}
                         </select>
                       </label>
-                    )}
-                    <p>{actions[action]}</p>
-                    {["ordinal", "constant"].includes(action) && (
                       <label>
-                        Parameter
-                        <input
-                          value={parameter}
-                          onChange={(e) => parameterize(e.target.value)}
-                        />
+                        Operation
+                        <select
+                          value={operation}
+                          onChange={(e) => {
+                            pick(e.target.value);
+                            parameterize("");
+                          }}
+                        >
+                          {allowed.map((a) => (
+                            <option key={a} value={a}>
+                              {a}
+                            </option>
+                          ))}
+                        </select>
                       </label>
+                      {!operation && (
+                        <p>
+                          No compatible operation. Select another feature or
+                          review existing steps.
+                        </p>
+                      )}
+                      <p>{actions[operation]}</p>
+                      {operation === "onehot" && (
+                        <p className="warning">
+                          One column per training label, up to 32. Review the
+                          output width.
+                        </p>
+                      )}
+                      {["ordinal", "constant"].includes(operation) && (
+                        <label>
+                          Parameter
+                          <input
+                            value={parameter}
+                            onChange={(e) => parameterize(e.target.value)}
+                          />
+                        </label>
+                      )}
+                      <button
+                        disabled={!operation}
+                        type="button"
+                        onClick={() =>
+                          add({
+                            action: operation,
+                            ...(["constant", "ordinal"].includes(operation)
+                              ? { value: parameter }
+                              : {}),
+                            column:
+                              operation === "deduplicate" ? null : feature,
+                          })
+                        }
+                      >
+                        + Add step
+                      </button>
+                    </article>
+                  )}
+                  <article className={tab === 14 ? "md:col-span-2" : ""}>
+                    {tab === 14 && (
+                      <button type="button" onClick={() => go(3)}>
+                        Add a custom step
+                      </button>
                     )}
-                    <button
-                      type="button"
-                      onClick={() =>
-                        add({
-                          action,
-                          ...(["constant", "ordinal"].includes(action)
-                            ? { value: parameter }
-                            : {}),
-                          column: action === "deduplicate" ? null : feature,
-                        })
-                      }
-                    >
-                      + Add step
-                    </button>
-                  </article>
-                  <article>
-                    <h2>Ordered plan</h2>
+                    <h2 id="processing-plan">Processing Plan</h2>
+                    <p>
+                      {steps.length} treatments · {rejected.length} findings
+                      dismissed
+                    </p>
                     <p>
                       Each version starts from the original split. Remove and
                       add steps to change order. Deduplication runs first.
@@ -799,7 +1084,9 @@ function App() {
                         className="flex items-center justify-between mb-3 gap-2"
                         key={JSON.stringify(s)}
                       >
-                        {i + 1}. {s.action} · {s.column ?? "rows"}
+                        <span title={actions[s.action]}>
+                          {i + 1}. {s.action} · {s.column ?? "rows"} {s.value}
+                        </span>
                         {i > 0 &&
                           s.action !== "deduplicate" &&
                           steps[i - 1].action !== "deduplicate" && (
@@ -857,6 +1144,26 @@ function App() {
                         {after.affected} affected rows · {after.removed} removed
                         · {after.readiness.status}
                       </p>
+                      {needsReview && (
+                        <p className="warning">
+                          Review changes before applying. Row removal,
+                          conversion and grouping can lose information. Remove
+                          unwanted steps in Prepare. The original stays
+                          available.
+                        </p>
+                      )}
+                      <Impact
+                        after={after}
+                        remove={
+                          preview.ticket
+                            ? () => {
+                                edit(steps.filter((s) => s.action !== "clip"));
+                                go(3);
+                              }
+                            : undefined
+                        }
+                      />
+                      <Changes after={after} />
                       <Metrics p={after} base={p} />
                       <div className="grid lg:grid-cols-2 gap-4">
                         <Sample p={p} title="Before" />
@@ -879,6 +1186,21 @@ function App() {
                           className="primary"
                           onClick={() =>
                             run("Applying", async () => {
+                              if (
+                                steps.some((s) =>
+                                  [
+                                    "clip",
+                                    "drop",
+                                    "numeric",
+                                    "normalize",
+                                    "rare",
+                                  ].includes(s.action),
+                                ) &&
+                                !window.confirm(
+                                  "Apply these potentially lossy changes to a new version? Cancel to revise your plan.",
+                                )
+                              )
+                                return;
                               const versions = await call<Version[]>(
                                 "apply",
                                 token,
@@ -938,52 +1260,57 @@ function App() {
                         spreadsheets to prevent formula execution. Only load
                         trusted pipeline files.
                       </p>
-                      <div className="flex flex-wrap gap-2">
-                        {head > 0 &&
-                          [
-                            "clean",
-                            "excel",
-                            "parquet",
-                            "schema",
-                            "contract",
-                            "yaml",
-                            "quality",
-                            "readiness",
-                            "python",
-                            ...(p.heldOut ? ["test"] : []),
-                            "report",
-                            "history",
-                            "config",
-                            "bundle",
-                          ].map((k) => (
-                            <button
-                              type="button"
-                              key={k}
-                              onClick={() =>
-                                run("Downloading", async () => {
-                                  await call("export/" + k, token);
-                                })
-                              }
-                            >
-                              {k}
-                              {k === "bundle"
-                                ? ".zip"
-                                : ["clean", "test"].includes(k)
-                                  ? ".csv"
-                                  : (
-                                      {
-                                        quality: ".pdf",
-                                        readiness: ".pdf",
-                                        python: ".py",
-                                        yaml: ".yaml",
-                                        excel: ".xlsx",
-                                        parquet: ".parquet",
-                                      } as Record<string, string>
-                                    )[k] || ".json"}
-                            </button>
+                      {head > 0 && (
+                        <div className="grid sm:grid-cols-2 gap-4">
+                          {Object.entries({
+                            "Cleaned datasets": [
+                              "clean.csv",
+                              "excel.xlsx",
+                              "parquet.parquet",
+                              ...(p.heldOut ? ["test.csv"] : []),
+                            ],
+                            Reports: [
+                              "quality.pdf",
+                              "readiness.pdf",
+                              "report.json",
+                            ],
+                            Reproducibility: [
+                              "config.json",
+                              "history.json",
+                              "schema.json",
+                            ],
+                            "Validation rules": ["contract.json", "yaml.yaml"],
+                            "Developer exports": ["python.py"],
+                            "Complete bundle": ["bundle.zip"],
+                          }).map(([heading, names]) => (
+                            <section key={heading}>
+                              <h3>{heading}</h3>
+                              {names.map((filename) => (
+                                <button
+                                  key={filename}
+                                  type="button"
+                                  onClick={() =>
+                                    run("Downloading", async () => {
+                                      await call(
+                                        "export/" + filename.split(".")[0],
+                                        token,
+                                      );
+                                    })
+                                  }
+                                >
+                                  {filename}
+                                </button>
+                              ))}
+                            </section>
                           ))}
-                      </div>
+                        </div>
+                      )}
                       <h3 className="mt-6">Transformation history</h3>
+                      <p>
+                        Undo selects the parent. Restore replays a saved recipe
+                        from the original. Retire removes an inactive leaf from
+                        navigation and cannot be undone here.
+                      </p>
                       {history.map((v) => (
                         <p key={v.version}>
                           {head !== v.version && (
@@ -999,7 +1326,11 @@ function App() {
                               <button
                                 type="button"
                                 onClick={() => {
-                                  if (confirm("Retire this leaf version?"))
+                                  if (
+                                    confirm(
+                                      "Remove this saved version from navigation? It cannot be restored from the workspace afterward.",
+                                    )
+                                  )
                                     run("Retiring", async () =>
                                       record(
                                         await call<Version[]>(
@@ -1016,7 +1347,10 @@ function App() {
                                 Retire
                               </button>
                             )}{" "}
-                          v{v.version} · {v.rows} rows · {v.score}/100 ·{" "}
+                          <time>
+                            {new Date(v.created * 1000).toLocaleString()}
+                          </time>{" "}
+                          · v{v.version} · {v.rows} rows · {v.score}/100 ·{" "}
                           {v.steps
                             .map((x) => x.action + " " + (x.column ?? ""))
                             .join(", ") || "Unchanged"}

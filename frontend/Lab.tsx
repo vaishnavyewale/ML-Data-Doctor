@@ -45,6 +45,13 @@ export function Readiness({ p }: { p: Profile }) {
           <summary>Weights and deductions</summary>
           <p>
             Weighted mean over known categories. Critical findings override it.
+            Usability is the percentage of non-target columns that are numeric
+            and varying, before feature exclusion. A categorical column can
+            still be useful after encoding. Sample reaches 100 at the larger of
+            30 rows and five per non-target column. This heuristic cannot
+            establish statistical power. Redundancy loses ten points per
+            detected duplicate column or high Pearson correlation (absolute
+            value at least 0.95, sampled within the first 16 columns).
           </p>
           {Object.entries(r.deductions).map(([k, v]) => (
             <p key={k}>
@@ -148,14 +155,20 @@ export function Explorer({ token, run }: { token: string; run: Runner }) {
     [page, move] = useState(0),
     [q, search] = useState(""),
     [column, choose] = useState(""),
-    [desc, reverse] = useState(false);
-  function load(i: number, c = column, d = desc) {
+    [desc, reverse] = useState(false),
+    [condition, conditionSet] = useState("contains"),
+    [upper, bound] = useState(""),
+    [size, resize] = useState(25);
+  function load(i: number, c = column, d = desc, limit = size, clear = false) {
     run("Fetching rows", async () => {
       const next = await call<RowPage>(
         "rows?" +
           new URLSearchParams({
             page: String(i),
-            q,
+            q: clear ? "" : q,
+            condition: clear ? "contains" : condition,
+            upper,
+            size: String(limit),
             column: c,
             descending: String(d),
           }),
@@ -182,12 +195,70 @@ export function Explorer({ token, run }: { token: string; run: Runner }) {
           </select>
         </label>
         <label>
-          Contains
-          <input value={q} onChange={(e) => search(e.target.value)} />
+          Condition
+          <select
+            value={condition}
+            onChange={(e) => conditionSet(e.target.value)}
+          >
+            {Object.entries({
+              contains: "Contains",
+              equals: "Equals",
+              starts: "Starts with",
+              greater: "Greater than",
+              less: "Less than",
+              between: "Between",
+              missing: "Is missing",
+              present: "Is not missing",
+            }).map(([key, label]) => (
+              <option value={key} key={key}>
+                {label}
+              </option>
+            ))}
+          </select>
+        </label>
+        {condition === "between" && (
+          <label>
+            Upper bound
+            <input value={upper} onChange={(e) => bound(e.target.value)} />
+          </label>
+        )}
+        <label>
+          Search value
+          <input
+            disabled={["missing", "present"].includes(condition)}
+            placeholder="Value or lower bound"
+            value={q}
+            onChange={(e) => search(e.target.value)}
+          />
         </label>
         <button type="button" onClick={() => load(0)}>
           Filter rows
         </button>
+        <button
+          type="button"
+          onClick={() => {
+            search("");
+            bound("");
+            conditionSet("contains");
+            load(0, column, desc, size, true);
+          }}
+        >
+          Clear filters
+        </button>
+        <label>
+          Rows per page
+          <select
+            value={size}
+            onChange={(e) => {
+              resize(+e.target.value);
+              load(0, column, desc, +e.target.value);
+            }}
+          >
+            {[10, 25, 50, 100].map((n) => (
+              <option key={n}>{n}</option>
+            ))}
+          </select>
+        </label>
       </div>
       <div className="overflow-auto max-h-96 my-4">
         <table>
@@ -222,7 +293,7 @@ export function Explorer({ token, run }: { token: string; run: Runner }) {
       Page {page + 1}{" "}
       <button
         type="button"
-        disabled={(data?.rows ?? 0) <= (page + 1) * 25}
+        disabled={(data?.rows ?? 0) <= (page + 1) * size}
         onClick={() => load(page + 1)}
       >
         Next
@@ -254,7 +325,14 @@ type Drift = {
     current?: number[];
   }[];
 };
-type Job = { id: string; state: string; kind: string };
+type Job = {
+  created: number;
+  updated: number;
+  version: number;
+  id: string;
+  state: string;
+  kind: string;
+};
 type ContractResult = {
   valid: boolean;
   violations: { column: string; rule: string; count: number }[];
@@ -292,6 +370,7 @@ export function Lab({
     [jobs, update] = useState<Job[]>([]),
     [kind, job] = useState("profile"),
     [details, display] = useState("");
+  const supervised = "target" in settings && !!settings.target;
   const download = (k: string) =>
     run("Preparing report", async () => {
       await call("export/" + k, token);
@@ -306,6 +385,22 @@ export function Lab({
     });
   });
   useEffect(() => start(), []);
+  const poll = useEffectEvent(async () => {
+    try {
+      await refresh();
+    } catch {
+      display("Refresh failed. Check your connection and refresh manually.");
+    }
+  });
+  useEffect(() => {
+    if (
+      mode !== 10 ||
+      !jobs.some((j) => ["queued", "running"].includes(j.state))
+    )
+      return;
+    const timer = setTimeout(() => void poll(), 4000);
+    return () => clearTimeout(timer);
+  }, [mode, jobs]);
   const datasets = (
     <label>
       Saved dataset
@@ -355,7 +450,7 @@ export function Lab({
           </label>
           <button
             type="button"
-            disabled={!head}
+            disabled={!head || !supervised}
             className="primary"
             onClick={() =>
               run("Comparing folds", async () =>
@@ -405,7 +500,13 @@ export function Lab({
   if (mode === 8)
     return (
       <article className="space-y-4">
-        <h2>Distribution drift</h2>
+        <h2>Data Changes &amp; Drift</h2>
+        <p>
+          PSI compares the shares of records in reference bins and current bins.
+          Higher values prompt investigation. Low values cannot confirm safe
+          transformations. Changes alone do not establish concept drift or model
+          performance loss.
+        </p>
         <p>
           Compare a reference against active version {head}. A saved dataset
           uses its original training or exploration partition unless a version
@@ -503,21 +604,31 @@ export function Lab({
   if (mode === 9)
     return (
       <article className="space-y-3">
-        <h2>Data contract</h2>
+        <h2>Data Validation Rules</h2>
         <p>
           Review proposed constraints before approval. Edit JSON or plain YAML.
           Use a saved dataset to validate another table.
         </p>
         {datasets}
-        <textarea
-          aria-label="Contract"
-          rows={14}
-          value={text}
-          onChange={(e) => {
-            edit(e.target.value);
+        <Rules
+          text={text}
+          change={(s) => {
+            edit(s);
             show(undefined);
           }}
         />
+        <details>
+          <summary>Advanced JSON or YAML</summary>
+          <textarea
+            aria-label="Contract"
+            rows={14}
+            value={text}
+            onChange={(e) => {
+              edit(e.target.value);
+              show(undefined);
+            }}
+          />
+        </details>
         {[false, true].map((approve) => (
           <button
             type="button"
@@ -587,6 +698,7 @@ export function Lab({
           </p>
           <button
             type="button"
+            disabled={kind === "evaluation" && (!supervised || !head)}
             onClick={() =>
               run("Queuing", async () => {
                 await call("jobs/" + id, token, {
@@ -609,6 +721,11 @@ export function Lab({
           </button>
           {jobs.map((j) => (
             <div className="entry" key={j.id}>
+              <small>
+                Version {j.version} · queued{" "}
+                {new Date(j.created * 1000).toLocaleString()} · updated{" "}
+                {new Date(j.updated * 1000).toLocaleString()}
+              </small>
               {j.kind} · {j.state}
               {["running", "queued"].includes(j.state) ? (
                 <>
@@ -647,19 +764,132 @@ export function Lab({
               )}
             </div>
           ))}
-          <button
-            type="button"
-            onClick={() =>
-              run("Loading events", async () =>
-                display(JSON.stringify(await call("events", token), null, 2)),
-              )
-            }
-          >
-            View recent events
-          </button>
-          {details && <pre>{details}</pre>}
+          {details && (
+            <details open>
+              <summary>Task result details</summary>
+              <pre>{details}</pre>
+            </details>
+          )}
         </>
       )}
     </article>
+  );
+}
+
+function Rules({
+  text,
+  change,
+}: {
+  text: string;
+  change: (s: string) => void;
+}) {
+  const [selected, pick] = useState("");
+  let doc: { columns: Record<string, Record<string, unknown>> };
+  try {
+    doc = JSON.parse(text);
+  } catch {
+    return <p>Use advanced editing for YAML or incomplete JSON.</p>;
+  }
+  if (!doc?.columns || typeof doc.columns !== "object") return null;
+  const columns = Object.keys(doc.columns);
+  const current = columns.includes(selected) ? selected : columns[0];
+  const rule = doc.columns[current];
+  if (!rule || typeof rule !== "object") return null;
+  function update(key: string, value: unknown) {
+    change(
+      JSON.stringify(
+        {
+          ...doc,
+          columns: { ...doc.columns, [current]: { ...rule, [key]: value } },
+        },
+        null,
+        2,
+      ),
+    );
+  }
+  return (
+    <div className="grid sm:grid-cols-2 gap-3">
+      <label>
+        Column
+        <select value={current} onChange={(e) => pick(e.target.value)}>
+          {columns.map((c) => (
+            <option key={c}>{c}</option>
+          ))}
+        </select>
+      </label>
+      <label>
+        Type
+        <select
+          value={String(rule.kind)}
+          onChange={(e) => update("kind", e.target.value)}
+        >
+          {["number", "text", "date"].map((v) => (
+            <option key={v}>{v}</option>
+          ))}
+        </select>
+      </label>
+      {["required", "nullable", "unique"].map((k) => (
+        <label key={k}>
+          <input
+            type="checkbox"
+            checked={Boolean(rule[k] ?? k !== "unique")}
+            onChange={(e) => update(k, e.target.checked)}
+          />
+          {k}
+        </label>
+      ))}
+      {["minimum", "maximum", "missing", "start", "end", "lessThan"].map(
+        (k) => (
+          <label key={k}>
+            {k === "missing" ? "Maximum missing fraction" : k}
+            <input
+              type={
+                k === "start" || k === "end"
+                  ? "date"
+                  : k === "lessThan"
+                    ? "text"
+                    : "number"
+              }
+              value={String(rule[k] ?? "")}
+              onChange={(e) =>
+                update(
+                  k,
+                  e.target.value === ""
+                    ? undefined
+                    : e.target.type === "number"
+                      ? Number(e.target.value)
+                      : e.target.value,
+                )
+              }
+            />
+          </label>
+        ),
+      )}
+      <label>
+        Allowed values (one per line)
+        <textarea
+          value={Array.isArray(rule.allowed) ? rule.allowed.join("\n") : ""}
+          onChange={(e) =>
+            update(
+              "allowed",
+              e.target.value ? e.target.value.split("\n") : null,
+            )
+          }
+        />
+      </label>
+      <label>
+        Format
+        <select
+          value={String(rule.format ?? "")}
+          onChange={(e) => update("format", e.target.value || null)}
+        >
+          {["", "digits", "letters", "email"].map((v) => (
+            <option key={v} value={v}>
+              {v || "Any"}
+            </option>
+          ))}
+        </select>
+      </label>
+    </div>
   );
 }

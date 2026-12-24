@@ -25,10 +25,10 @@ test("library, analysis, version, evaluation, drift and contracts", async ({
   await page.getByLabel("Objective").selectOption("classification");
   await page.getByLabel("Target").selectOption("y");
   await page.getByText(/Analyze dataset/).click();
-  await button("Readiness").click();
+  await button("ML Readiness").click();
   await expect(page.getByText("Leakage review")).toBeVisible();
   await page.screenshot({ path: info.outputPath("tablet.png") });
-  await page.getByText(/Prepare ·/).click();
+  await page.getByText(/Feature Preparation ·/).click();
   await page.getByLabel("Operation").selectOption("scale");
   await button("+ Add step").click();
   await page.getByText(/Preview changes →/).click();
@@ -38,10 +38,10 @@ test("library, analysis, version, evaluation, drift and contracts", async ({
   await button("Experiments").click();
   await button("Compare models").click();
   await expect(button("Evaluation PDF")).toBeVisible({ timeout: 20000 });
-  await button("Drift").click();
+  await button("Data Changes & Drift").click();
   await button("Measure drift").click();
   await expect(button("Drift PDF")).toBeVisible();
-  await button("Contracts").click();
+  await button("Data Validation Rules").click();
   await button("Approve and validate").click();
   await expect(page.getByText("Contract passed")).toBeVisible();
   await button("Close dataset").click();

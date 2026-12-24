@@ -369,3 +369,81 @@ pre {
     padding: 9px 3px;
   }
 }
+
+.navgroup {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.navgroup small {
+  padding: 8px;
+  font-weight: 700;
+  color: var(--accent);
+}
+.navgroup button {
+  text-align: left;
+  white-space: normal;
+}
+:focus-visible {
+  outline: 3px solid var(--accent);
+  outline-offset: 3px;
+}
+th {
+  white-space: nowrap;
+}
+.bar {
+  grid-template-columns: minmax(0, 2fr) minmax(32px, 1fr) auto;
+}
+.bar span {
+  overflow-wrap: anywhere;
+}
+input[type="checkbox"] {
+  width: auto;
+}
+figure {
+  margin-block: 1rem;
+}
+summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+@media (max-width: 1099px) {
+  nav {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(135px, 1fr));
+    align-items: start;
+  }
+}
+
+nav summary {
+  padding: 10px 8px;
+  font-size: 0.9rem;
+  color: var(--accent);
+}
+nav details {
+  min-width: 0;
+}
+nav .navgroup {
+  padding-left: 6px;
+  border-left: 2px solid #67b7aa;
+}
+nav .navgroup button {
+  font-size: 0.86rem;
+  padding: 9px;
+}
+.recharts-cartesian-axis-tick-value,
+.recharts-label {
+  fill: currentColor;
+  font-size: 0.8rem;
+}
+[data-theme="dark"] .recharts-default-tooltip {
+  color: #122e32;
+}
+@media (max-width: 799px) {
+  nav {
+    grid-template-columns: 1fr 1fr;
+  }
+  nav summary {
+    font-size: 0.8rem;
+  }
+}

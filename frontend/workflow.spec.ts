@@ -9,11 +9,13 @@ test("sample, columns, dismissal, preview and export", async ({
   await page.getByText("Analyze dataset", { exact: false }).click();
   await expect(page.getByText("Original sample")).toBeVisible();
   await page.screenshot({ path: testInfo.outputPath("overview.png") });
-  await page.getByRole("button", { name: "Columns", exact: true }).click();
+  await page
+    .getByRole("button", { name: "Column Analysis", exact: true })
+    .click();
   await page.getByPlaceholder("Find a column").fill("city");
   await page.getByRole("button", { name: /city/ }).click();
-  await expect(page.getByText("Top labels")).toBeVisible();
-  await page.getByText(/Findings ·/).click();
+  await expect(page.getByText("Most Common Values")).toBeVisible();
+  await page.getByText(/Review Issues ·/).click();
   await page.getByText("Dismiss").first().click();
   await page.getByText("Restore suggestion").click();
   await page.getByText("Add median").click();
@@ -56,4 +58,58 @@ test("mobile upload, errors and supervised split", async ({
     await page.evaluate(() => document.documentElement.scrollWidth),
   ).toBeLessThanOrEqual(390);
   await page.getByText("Close dataset").click();
+});
+
+test("protected keys, clip review and training charts", async ({
+  page,
+}, info) => {
+  await page.goto("/");
+  const data =
+    "employee_id,age,years,salary,team\n" +
+    Array.from({ length: 98 }, (_, i) =>
+      [
+        String(i).padStart(5, "0"),
+        25 + (i % 25),
+        i % 13,
+        i === 97 ? 950000 : 60000 + i * 400,
+        i % 2 ? "A" : "B",
+      ].join(","),
+    ).join("\n");
+  await page.locator("input[type=file]").setInputFiles({
+    name: "employee.csv",
+    mimeType: "text/csv",
+    buffer: Buffer.from(data),
+  });
+  await page.getByText(/Analyze dataset/).click();
+  await page
+    .getByRole("button", { name: "Column Analysis", exact: true })
+    .click();
+  await expect(page.getByText(/Protected identifier/)).toBeVisible();
+  await page.getByRole("button", { name: "Feature Relationships" }).click();
+  await page.getByRole("button", { name: "Draw chart" }).click();
+  await expect(page.getByText(/98 complete training rows/)).toBeVisible();
+  await page.getByLabel("Right Y for lines").selectOption("salary");
+  await page.getByRole("button", { name: "Draw chart" }).click();
+  await expect(page.getByText(/25 plotted points/)).toBeVisible();
+  await page.getByRole("button", { name: "Dark", exact: true }).click();
+  await page.screenshot({
+    path: info.outputPath("relationships-dark.png"),
+    fullPage: true,
+  });
+  await page.getByText(/Review Issues ·/).click();
+  await page.getByText("Add clip", { exact: true }).click();
+  await page.getByText(/View plan/).click();
+  await expect(
+    page.getByRole("option", { name: "employee_id · identifier", exact: true }),
+  ).toBeDisabled();
+  await page.getByText(/Preview changes/).click();
+  await expect(
+    page.getByRole("cell", { name: "950000", exact: true }),
+  ).toBeVisible();
+  await page.screenshot({
+    path: info.outputPath("impact.png"),
+    fullPage: true,
+  });
+  await page.getByText(/Keep extremes/).click();
+  await expect(page.getByText(/No steps selected/)).toBeVisible();
 });

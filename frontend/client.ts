@@ -2,6 +2,7 @@ export type Runner = (label: string, fn: () => Promise<void>) => void;
 export type LibraryItem = { name: string; id: string; created: number };
 export type Step = { value?: string; action: string; column: string | null };
 export type Issue = {
+  risk?: string;
   severity: string;
   percent: number | null;
   id: string;
@@ -14,6 +15,21 @@ export type Issue = {
 };
 export type Profile = {
   sampleIds: number[];
+  changes?: {
+    row: string;
+    column: string;
+    before: number;
+    after: number;
+    percent: number | null;
+  }[];
+  clipped?: Record<string, number>;
+  changedExamples?: {
+    row: number;
+    cells: { column: string; before: string | null; after: string | null }[];
+  }[];
+  removedExamples?: number[];
+  removedColumns?: string[];
+  addedColumns?: string[];
   affected?: number;
   removed?: number;
   readiness: {
@@ -49,6 +65,9 @@ export type Profile = {
   sample: (number | string | null)[][];
   columns: {
     name: string;
+    role?: string;
+    repeated?: number;
+    formats?: number;
     dtype: string;
     numeric: boolean;
     unique: number;
@@ -58,6 +77,7 @@ export type Profile = {
   }[];
 };
 export type Version = {
+  created: number;
   parent: number;
   version: number;
   score: number;
