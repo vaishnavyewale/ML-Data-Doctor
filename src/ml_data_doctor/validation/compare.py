@@ -123,6 +123,13 @@ def assess(train: pd.DataFrame, test: pd.DataFrame | None, cfg: Settings) -> dic
                 in {"drop", "clip", "numeric", "deduplicate", "rare", "normalize"}
                 else "Moderate"
             )
+    tails = pd.Series(False, index=train.index)
+    for i in report["issues"]:
+        if i["kind"] == "outliers":
+            values = train[i["column"]]
+            low, high = fences(values.dropna())
+            tails |= (values < low) | (values > high)
+    report["outlyingRows"] = int(tails.sum())
     report["readiness"] = assess_readiness(report, train, test, cfg)
     return report
 

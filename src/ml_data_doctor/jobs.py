@@ -113,11 +113,8 @@ def perform(key):
                 ref, _ = load(owner, task.reference)
                 if not ref.cfg:
                     ref.configure(Settings())
-                result = compare(
-                    frame(ref, task.referenceVersion),
-                    frame(ws, task.version),
-                    task.threshold,
-                    ignored=ignored_keys(ref, ws),
+                result = compare_versions(
+                    ref, task.referenceVersion, ws, task.version, task.threshold
                 )
             else:
                 result = experiment(ws, task.plan, task.experiment, check)
@@ -173,6 +170,42 @@ def ignored_keys(ref, ws):
 
 def frame(ws, version):
     return ws.materialize(version)[3] if version else ws.parts[0]
+
+
+def compare_versions(ref, reference_version, ws, current_version, threshold):
+    def snapshot(work, number):
+        if number and number != work.head:
+            from .versions import Workspace
+
+            copy = Workspace(work.source, history=work.history, name=work.name)
+            copy.restore(number, persist=False)
+            work = copy
+        return work, work.applied[3] if number else work.parts[0]
+
+    left, a = snapshot(ref, reference_version)
+    right, b = snapshot(ws, current_version)
+    result = compare(a, b, threshold, ignored=ignored_keys(left, right))
+    expected = []
+    if ref.key == ws.key and current_version and current_version != reference_version:
+        for step in right.applied[1].steps:
+            if (
+                step.action == "onehot"
+                and step.column in result["removed"]
+                and any(c.startswith(step.column + "__") for c in result["added"])
+            ):
+                expected.append(step.column)
+    result.update(
+        referenceName=ref.name,
+        currentName=ws.name,
+        referenceVersion=reference_version,
+        currentVersion=current_version,
+        referenceRows=len(a),
+        currentRows=len(b),
+        encoded=expected,
+        target=right.cfg.target,
+        stable=sum(f["status"] == "stable" for f in result["features"]),
+    )
+    return result
 
 
 def experiment(ws, plan, options, check=lambda: None):

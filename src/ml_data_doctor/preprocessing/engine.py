@@ -288,6 +288,19 @@ class FeatureStep(TransformerMixin, BaseEstimator):
             ).fit(X[[c]])
         return self
 
+    def fit_transform(self, X, y=None, **params):
+        result = self.fit(X, y).transform(X)
+        name = self.op.column
+        # Schema changes affect every output row. Count value edits only on training.
+        if self.op.action in {"drop", "onehot", "indicator", "numeric"}:
+            self.affected_ = len(X)
+        else:
+            a, b = X[name], result[name]
+            self.affected_ = int(
+                (~(a.eq(b).fillna(False) | (a.isna() & b.isna()))).sum()
+            )
+        return result
+
     def transform(self, X):
         a, c = self.op.action, self.op.column
         out = X.copy(deep=False)

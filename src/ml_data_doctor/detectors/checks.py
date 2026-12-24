@@ -69,3 +69,53 @@ def detect(df: pd.DataFrame, target: str | None, task: str) -> list[dict]:
                     "numeric" if numbers == len(valid) else None,
                 )
     return issues
+
+
+def affected(df, issue, cfg):
+    """Return stable source indices for findings with row-level evidence."""
+    from ..profiler.advanced import anomaly_mask
+
+    kind = issue["kind"]
+    name = issue["column"]
+    detail = {}
+    if kind == "duplicates":
+        duplicate = df.duplicated(keep=False)
+        grouped = df.loc[duplicate].groupby(list(df), dropna=False, sort=False).ngroup()
+        ordered = grouped.sort_values(kind="stable")
+        return ordered.index, dict(group=ordered + 1, kept=~ordered.duplicated())
+    if name not in df:
+        return None, {}
+    s = df[name]
+    valid = s.dropna()
+    if kind in {"missing", "empty", "target missing"}:
+        mask = s.isna()
+    elif kind in {"constant", "single class", "target copy", "invalid regression"}:
+        mask = s.notna()
+    elif kind == "identifier":
+        mask = s.duplicated(keep=False) & s.notna()
+    elif kind == "outliers":
+        low, high = fences(valid)
+        mask = (s < low) | (s > high)
+        detail = dict(low=low, high=high)
+    elif kind.endswith(" anomaly"):
+        mask = anomaly_mask(valid, cfg.method, cfg.threshold)
+    elif kind == "whitespace":
+        mask = valid != valid.str.strip()
+    elif kind == "mixed values":
+        mask = pd.to_numeric(valid, errors="coerce").isna()
+    elif kind == "numeric text":
+        mask = pd.to_numeric(valid, errors="coerce").notna()
+    elif kind == "invalid dates":
+        mask = pd.to_datetime(valid, utc=True, errors="coerce", format="mixed").isna()
+    elif kind == "rare labels":
+        mask = valid.map(valid.value_counts(normalize=True)) < 0.01
+    elif kind == "inconsistent labels":
+        normalized = valid.str.strip().str.casefold()
+        mask = valid.groupby(normalized).transform("nunique") > 1
+    elif kind == "imbalance":
+        mask = valid == valid.value_counts().index[0]
+    else:
+        return None, {}
+    if mask is None:
+        return None, {}
+    return mask.index[mask.fillna(False)], detail

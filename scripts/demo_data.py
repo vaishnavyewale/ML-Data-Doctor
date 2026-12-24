@@ -35,7 +35,14 @@ def generate(directory: Path):
         )
         (directory / f"{name}.csv").write_bytes(raw)
         (directory / f"{name}-clean.csv").write_bytes(csv(clean))
-        (directory / f"{name}.pdf").write_bytes(pdf("quality", after))
+        (directory / f"{name}.pdf").write_bytes(
+            pdf(
+                "quality",
+                dict(
+                    after, before=before, steps=report["steps"], dataset=name, version=1
+                ),
+            )
+        )
 
 
 if __name__ == "__main__":

@@ -146,3 +146,47 @@ def test_regression_paired_models_and_training_only(monkeypatch):
             Plan(steps=[]),
             Experiment(),
         )
+
+
+def test_multiclass_and_insufficient_groups():
+    d = dataset().assign(y=[i % 3 for i in range(80)])
+    cfg = Settings(task="classification", target="y", holdout=0.2)
+    train, _ = split(d, cfg)
+    result = evaluate(
+        train, cfg, Plan(steps=[]), Experiment(models=["linear", "tree"], compare=True)
+    )
+    assert len(result["results"]) == 9
+    for cell in result["results"]:
+        assert cell["summary"]["f1"]["n"] == 3
+        assert cell["summary"]["roc_auc"] is None
+        assert all(len(f["matrix"]) == 3 for f in cell["folds"])
+    with pytest.raises(ValueError, match="groups"):
+        evaluate(
+            train,
+            cfg.model_copy(update={"group": "color"}),
+            Plan(steps=[]),
+            Experiment(),
+        )
+
+
+def test_paged_masks_and_rule_bounds():
+    from ml_data_doctor.detectors.checks import affected
+
+    d = pd.DataFrame(
+        dict(
+            x=["1", "oops", "2", "x"],
+            day=["bad", "2025-01-01", "2026-01-01", "2026-12-01"],
+        )
+    )
+    assert affected(d, dict(kind="mixed values", column="x"), Settings())[
+        0
+    ].tolist() == [1, 3]
+    assert affected(d, dict(kind="invalid dates", column="day"), Settings())[
+        0
+    ].tolist() == [0]
+    with pytest.raises(ValueError):
+        load_contract(
+            'columns: {day: {kind: date, start: "2025-01-01", end: "2024-02-02"}}'
+        )
+    with pytest.raises(ValueError):
+        load_contract("columns: {x: {kind: number, lessThan: x}}")

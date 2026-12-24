@@ -11,14 +11,27 @@ def describe(s: pd.Series) -> dict:
     stats = {}
     if numeric and len(x):
         stats = {k: float(v) for k, v in x.describe().items() if pd.notna(v)}
-        if x.min() == x.max():
-            counts, edges = np.array([len(x)]), np.array([x.min(), x.max()])
+        if x.nunique() <= 10:
+            bins = [
+                [f"{value:.16g}", int(n)]
+                for value, n in x.value_counts().sort_index().items()
+            ]
+        elif (x % 1 == 0).all() and x.abs().max() < 10**15:
+            low, high = int(x.min()), int(x.max())
+            width = (high - low + 10) // 10
+            bins = [
+                [
+                    str(a) if width == 1 else f"{a} – {min(a + width - 1, high)}",
+                    int(x.between(a, a + width - 1).sum()),
+                ]
+                for a in range(low, high + 1, width)
+            ]
         else:
-            counts, edges = np.histogram(x.astype(float), bins=min(10, x.nunique()))
-        bins = [
-            [f"{a:.16g} – {b:.16g}", int(c)]
-            for a, b, c in zip(edges, edges[1:], counts)
-        ]
+            counts, edges = np.histogram(x.astype(float), bins=10)
+            bins = [
+                [f"{a:.16g} – {b:.16g}", int(c)]
+                for a, b, c in zip(edges, edges[1:], counts)
+            ]
     else:
         bins = [[str(a), int(b)] for a, b in x.value_counts().head(10).items()]
     return dict(

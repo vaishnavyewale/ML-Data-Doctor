@@ -55,7 +55,7 @@ def relationships(df):
     )
 
 
-def anomaly_count(s, method, threshold):
+def anomaly_mask(s, method, threshold):
     if len(s) < 5 or s.nunique() < 3:
         return None
     if method == "z":
@@ -71,10 +71,17 @@ def anomaly_count(s, method, threshold):
             if method == "isolation"
             else LocalOutlierFactor(n_neighbors=20, n_jobs=1)
         )
-        return int((model.fit_predict(s.to_numpy().reshape(-1, 1)) == -1).sum())
+        return pd.Series(
+            model.fit_predict(s.to_numpy().reshape(-1, 1)) == -1, index=s.index
+        )
     else:
         return None
-    return int((score.abs() > threshold).sum())
+    return score.abs() > threshold
+
+
+def anomaly_count(s, method, threshold):
+    mask = anomaly_mask(s, method, threshold)
+    return None if mask is None else int(mask.sum())
 
 
 def augment(df, report, cfg):

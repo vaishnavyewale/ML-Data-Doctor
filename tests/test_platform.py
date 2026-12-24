@@ -540,3 +540,72 @@ def test_missing_target_and_worker_version(client, monkeypatch):
     event = client.post("/api/collect/" + cv, json={}).raise_for_status().json()
     assert event["options"]["folds"] == 2 and len(event["results"]) == 3
     assert client.post("/api/collect/" + cv, json={}).json()["run"] == event["run"]
+
+
+def test_issue_rows_and_reviewed_employee_cohort(client):
+    from ml_data_doctor.samples import employees
+
+    signup(client)
+    key = create(client, employees())
+    report = client.post("/api/analyze", json={}).json()
+
+    def inspect(kind):
+        issue = next(i for i in report["issues"] if i["kind"] == kind)
+        return client.get(f"/api/issues/{issue['id']}/rows").raise_for_status().json()
+
+    duplicates = inspect("duplicates")
+    assert duplicates["totalGroups"] == 2 and duplicates["indices"] == [6, 98, 7, 99]
+    assert duplicates["kept"] == [True, False, True, False]
+    assert inspect("missing")["indices"] == list(range(6))
+    outliers = inspect("outliers")
+    assert outliers["indices"] == [97] and outliers["sample"][0][3] == 950000
+    assert outliers["proposed"] == [outliers["high"]]
+    cfg = dict(
+        task="regression", target="salary", holdout=0.2, deduplicate_before_split=True
+    )
+    report = client.post("/api/change-analysis", json=cfg).raise_for_status().json()
+    assert (report["rows"], report["heldOut"]) == (78, 20)
+    assert report["unlabelled"] == 0 and report["duplicatesExcluded"] == 2
+    assert storage.get(key) == employees()
+    plan = {
+        "steps": [
+            {"action": "median", "column": "age"},
+            {"action": "onehot", "column": "team"},
+        ]
+    }
+    saved = apply(client, plan)
+    assert saved[0]["impacts"][1] == 78
+    drift = client.post("/api/drift?threshold=0.15", json={}).raise_for_status().json()
+    assert drift["encoded"] == ["team"] and drift["target"] == "salary"
+    assert (
+        drift["excludedIdentifiers"] == ["employee_id"] and drift["threshold"] == 0.15
+    )
+    assert drift["referenceRows"] == drift["currentRows"] == 78
+    assert client.get("/api/library/" + key + "/versions").json() == [
+        {"version": 1, "rows": 78}
+    ]
+    client.post("/api/logout", json={})
+    assert client.get("/api/issues/I1/rows").status_code == 401
+    assert client.get("/api/experiments").status_code == 401
+
+
+def test_validation_evidence_pages_and_disabled_rules(client):
+    create(client)
+    client.post("/api/analyze", json={}).raise_for_status()
+    rule = dict(
+        columns={
+            "x": {"kind": "number", "minimum": 25},
+            "y": {"kind": "number", "minimum": 99, "enabled": False},
+        }
+    )
+    document = dict(text=json.dumps(rule))
+    result = client.post("/api/contract", json=document).raise_for_status().json()
+    assert result["failed"] == 1 and result["checked"] == result["passed"] + 1
+    assert result["violations"][0]["indices"] == list(range(20))
+    more = client.post("/api/contract?evidence=0&page=1", json=document).json()
+    assert [r[0] for r in more["sample"]] == more["indices"] == list(range(20, 25))
+    rule["columns"]["x"]["maximum"] = 1
+    assert (
+        client.post("/api/contract", json=dict(text=json.dumps(rule))).status_code
+        == 422
+    )

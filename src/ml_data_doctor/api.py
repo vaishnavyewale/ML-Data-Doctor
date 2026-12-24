@@ -26,7 +26,7 @@ from . import database as db
 from .assistant import MODEL, Question, explain
 from .config import MAX_BYTES, MAX_SESSIONS, TTL
 from .contracts import load_contract, propose, validate
-from .drift import compare
+from .detectors.checks import affected
 from .evaluation import Algorithm, Experiment, Strategy, final_score
 from .exports import render
 from .preprocessing.engine import Plan, Settings
@@ -383,6 +383,41 @@ def selected(ws):
     return ws.applied[3] if ws.applied else ws.parts[0]
 
 
+@app.get("/api/issues/{code}/rows")
+def evidence(
+    code: str, page: int = Query(0, ge=0, le=50000), ws: Workspace = Depends(workspace)
+):
+    with ws.mutex:
+        issue = next((i for i in ws.before.get("issues", []) if i["id"] == code), None)
+        if not issue:
+            raise HTTPException(404, "Review the current profile first.")
+        train = ws.parts[0]
+        ids, extra = affected(train, issue, ws.cfg)
+        if ids is None:
+            raise ValueError("Aggregate evidence has no affected records.")
+        view = train.loc[ids[page * 10 : page * 10 + 10]]
+        result = dict(
+            rows=len(ids),
+            columns=list(train),
+            column=issue["column"],
+            indices=view.index.tolist(),
+            sample=view.astype(object).where(view.notna(), None).values.tolist(),
+        )
+        if "group" in extra:
+            result.update(
+                groups=extra["group"].loc[view.index].tolist(),
+                kept=extra["kept"].loc[view.index].tolist(),
+                totalGroups=int(extra["group"].nunique()),
+            )
+        if "low" in extra:
+            result.update(**extra)
+            if issue["action"] == "clip":
+                result["proposed"] = (
+                    view[issue["column"]].clip(extra["low"], extra["high"]).tolist()
+                )
+        return result
+
+
 @app.get("/api/rows")
 def rows(
     page: int = Query(0, ge=0, le=50000),
@@ -535,16 +570,36 @@ class Document(BaseModel):
 
 
 @app.post("/api/contract")
-def check_contract(doc: Document, ws: Workspace = Depends(workspace)):
+def check_contract(
+    doc: Document,
+    ws: Workspace = Depends(workspace),
+    evidence: int = Query(-1, ge=-1),
+    page: int = Query(0, ge=0, le=5000),
+):
     with ws.mutex:
-        rule = load_contract(doc.text)
+        try:
+            rule = load_contract(doc.text)
+        except (ValueError, yaml.YAMLError) as exc:
+            raise ValueError(
+                "Check enabled columns, types, ranges, date order and missing percentages (0 to 100)."
+            ) from exc
         frame = selected(ws)
         if doc.reference:
             ref, _ = library.load(ws.owner, doc.reference)
             if not ref.cfg:
                 ref.configure(Settings())
             frame = selected(ref)
-        result = validate(frame, rule)
+        result = validate(frame, rule, page)
+        if evidence >= 0:
+            if evidence >= len(result["violations"]):
+                raise ValueError("Validate again to refresh failures.")
+            item = result["violations"][evidence]
+            view = frame.loc[item["indices"]]
+            return dict(
+                item,
+                columns=list(frame),
+                sample=view.astype(object).where(view.notna(), None).values.tolist(),
+            )
         if doc.approve:
             db.append(ws, "contract", rule.model_dump())
             ws.contract = rule.model_dump()
@@ -567,7 +622,37 @@ def events(ws: Workspace = Depends(workspace)):
             .limit(50)
         )
         return [
-            dict(kind=r.kind, sequence=r.sequence, created=r.created, payload=r.payload)
+            dict(
+                kind=r.kind,
+                sequence=r.sequence,
+                created=r.created,
+                payload={
+                    k: v
+                    for k, v in r.payload.items()
+                    if k
+                    in {
+                        "model",
+                        "recommended",
+                        "best",
+                        "version",
+                        "strategy",
+                        "steps",
+                        "review",
+                        "valid",
+                        "failed",
+                        "passed",
+                        "current",
+                        "referenceVersion",
+                        "jobId",
+                        "stage",
+                        "run",
+                        "affected",
+                        "target",
+                        "training",
+                        "testing",
+                    }
+                },
+            )
             for r in records
         ]
 
@@ -710,6 +795,12 @@ def final(selection: Selection, ws: Workspace = Depends(workspace)):
         return final_event
 
 
+@app.get("/api/library/{key}/versions")
+def version_names(key: str, owner=Depends(accounts.require)):
+    ref, _ = library.load(owner, key)
+    return [dict(version=v["version"], rows=v["rows"]) for v in ref.history]
+
+
 @app.post("/api/drift")
 def drift(
     reference: str = "",
@@ -724,11 +815,8 @@ def drift(
             ref, _ = library.load(ws.owner, reference)
             if not ref.cfg:
                 ref.configure(Settings())
-        result = compare(
-            jobs.frame(ref, version),
-            selected(ws) if current is None else jobs.frame(ws, current),
-            threshold,
-            ignored=jobs.ignored_keys(ref, ws),
+        result = jobs.compare_versions(
+            ref, version, ws, ws.head if current is None else current, threshold
         )
         db.append(
             ws,

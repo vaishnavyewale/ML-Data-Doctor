@@ -100,13 +100,14 @@ def render(ws, kind):
         "contract": contract,
     }
     reports = {
-        "quality": dict(
-            rows=after["rows"],
-            missing=after["missing"],
-            score=after["score"],
-            issues=after["issues"],
+        "quality": dict(after, before=ws.before, steps=cfg["steps"]),
+        "readiness": dict(
+            after["readiness"],
+            rows=len(train),
+            testing=after["heldOut"],
+            targetColumn=ws.cfg.target,
+            objective=ws.cfg.task,
         ),
-        "readiness": after["readiness"],
         "evaluation": ws.results.get("evaluation"),
         "drift": ws.results.get("drift"),
     }
@@ -121,7 +122,11 @@ def render(ws, kind):
         if k in reports:
             if reports[k] is None:
                 raise HTTPException(409, "Run this assessment first.")
-            return pdf(k, reports[k]), "application/pdf", k + ".pdf"
+            return (
+                pdf(k, dict(reports[k], dataset=ws.name, version=ws.head)),
+                "application/pdf",
+                k + ".pdf",
+            )
         if k == "yaml":
             return (
                 yaml.safe_dump(contract).encode(),

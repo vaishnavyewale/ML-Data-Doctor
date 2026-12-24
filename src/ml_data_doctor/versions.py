@@ -80,6 +80,11 @@ class Workspace:
                 )
         if set(original) - set(train):
             changed[:] = True
+        after["impacts"] = (
+            [len(original) - len(train)]
+            if plan.steps and plan.steps[0].action == "deduplicate"
+            else []
+        ) + [step.affected_ for _, step in model.steps if hasattr(step, "op")]
         after["changes"] = []
         after["clipped"] = {}
         for _, step in model.steps:
@@ -140,6 +145,7 @@ class Workspace:
             rows=after["rows"],
             score=after["score"],
             affected=after["affected"],
+            impacts=after["impacts"],
             columns=[op.column for op in plan.steps],
             input=self.parts[0].dtypes.astype(str).to_dict(),
             output=train.dtypes.astype(str).to_dict(),
