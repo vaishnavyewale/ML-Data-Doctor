@@ -40,7 +40,8 @@ export function Overview({ p }: { p: Profile }) {
       <article>
         <h3>Next action</h3>
         <p>
-          {p.readiness.blockers[0] ??
+          {p.issues.find((i) => i.severity === "blocking")?.reason ??
+            p.readiness.blockers[0] ??
             p.issues.find((i) => i.action)?.reason ??
             "Review feature roles and the intended use before export."}
         </p>

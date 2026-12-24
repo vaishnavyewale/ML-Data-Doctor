@@ -31,6 +31,20 @@ test("library, analysis, version, evaluation, drift and contracts", async ({
   await page.getByText(/Feature Preparation ·/).click();
   await page.getByLabel("Operation").selectOption("scale");
   await button("+ Add step").click();
+  await button("Edit").click();
+  await page.getByLabel("Operation").selectOption("robust");
+  await button("Save step").click();
+  await expect(page.getByText(/1\. Robust scaling/)).toBeVisible();
+  await button("Edit").click();
+  await page.getByLabel("Operation").selectOption("scale");
+  await button("Save step").click();
+  await page
+    .getByRole("combobox", { name: "Feature", exact: true })
+    .selectOption("city");
+  await page.getByLabel("Operation").selectOption("onehot");
+  await button("+ Add step").click();
+  await button("Processing Plan").click();
+  await expect(page.getByText(/2\. One-hot encoding/)).toBeVisible();
   await page.getByText(/Preview changes →/).click();
   await button("Apply changes").click();
   await button("Undo").click();
@@ -44,6 +58,15 @@ test("library, analysis, version, evaluation, drift and contracts", async ({
   await button("Data Validation Rules").click();
   await button("Approve and validate").click();
   await expect(page.getByText("Contract passed")).toBeVisible();
+  await button("Background Tasks").click();
+  await button("Queue task").click();
+  await expect(button("Inspect")).toBeVisible({ timeout: 20000 });
+  await button("Inspect").click();
+  await expect(
+    page.getByText(/64 training rows, 0 missing cells/),
+  ).toBeVisible();
+  await button("Activity History").click();
+  await expect(button("View recent events")).toBeVisible();
   await button("Close dataset").click();
   await button("Open").click();
   await button("Compare & export").click();
@@ -53,4 +76,17 @@ test("library, analysis, version, evaluation, drift and contracts", async ({
   const pdf = await readFile(await (await download).path());
   expect(pdf.subarray(0, 5).toString()).toBe("%PDF-");
   expect(pdf.toString("latin1").trimEnd().endsWith("%%EOF")).toBe(true);
+  await button("Experiments").click();
+  await page.locator("summary").filter({ hasText: "ML objective" }).click();
+  page.once("dialog", async (dialog) => {
+    expect(dialog.message()).toContain("new library copy");
+    await dialog.accept();
+  });
+  await button("Configure a new objective").click();
+  await expect(page.getByLabel("Objective")).toHaveValue("explore");
+  await page.getByLabel("Objective").selectOption("regression");
+  await page.getByLabel("Target").selectOption("x");
+  await page.getByLabel("Custom test fraction").fill("0.25");
+  await page.getByText(/Analyze dataset/).click();
+  await expect(page.getByText(/20 rows held out/)).toBeVisible();
 });

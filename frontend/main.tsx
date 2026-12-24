@@ -11,6 +11,8 @@ import {
 import { Metrics, Sample, Explore } from "./Profile";
 import "./style.css";
 import { Changes, available, Impact } from "./Preparation";
+import { Comparison } from "./Comparison";
+import { Review, groupIssues } from "./Review";
 import { Help } from "./Help";
 import { Overview } from "./Visuals";
 const Relationships = lazy(() =>
@@ -26,6 +28,27 @@ const Explorer = lazy(() =>
 );
 const Lab = lazy(() => import("./Lab").then((m) => ({ default: m.Lab })));
 
+const actionNames: Record<string, string> = {
+  mean: "Mean fill",
+  median: "Median fill",
+  mode: "Most frequent value",
+  indicator: "Missing indicator",
+  constant: "Constant fill",
+  minmax: "Min-max scaling",
+  robust: "Robust scaling",
+  log: "Log of one plus value",
+  power: "Yeo-Johnson power transform",
+  frequency: "Frequency encoding",
+  rare: "Group rare labels",
+  ordinal: "Ordinal encoding",
+  normalize: "Trim and standardize case",
+  numeric: "Convert to number",
+  clip: "Clip to IQR fences",
+  scale: "Standard scaling",
+  onehot: "One-hot encoding",
+  drop: "Remove column from output",
+  deduplicate: "Remove duplicate rows",
+};
 const actions: Record<string, string> = {
   mean: "Training average. Sensitive to extreme values.",
   minmax:
@@ -153,7 +176,6 @@ function App() {
     ttl: number;
     assistant: boolean;
   }>();
-  const [originalFile, remember] = useState<File>();
   const [source, save] = useState<Upload>(),
     [file, name] = useState(""),
     [busy, wait] = useState(""),
@@ -165,7 +187,7 @@ function App() {
     [tab, go] = useState(0),
     [steps, plan] = useState<Step[]>([]),
     [rejected, reject] = useState<number[]>([]);
-  const [action, pick] = useState("median"),
+  const [action, pick] = useState(""),
     [feature, select] = useState(""),
     [preview, show] = useState<Preview>(),
     [history, record] = useState<Version[]>([]);
@@ -177,6 +199,7 @@ function App() {
     [options, configure] = useState<object>({}),
     [settings, context] = useState<object>({}),
     [parameter, parameterize] = useState(""),
+    [editing, setEditing] = useState<number | null>(null),
     [dark, theme] = useState(localStorage.getItem("theme") === "dark");
   const [method, detect] = useState("iqr"),
     [family, model] = useState("unknown"),
@@ -302,7 +325,6 @@ function App() {
           f.name === "Example.csv" ? {} : options,
         ),
       );
-      remember(f);
       name(f.name);
     });
   }
@@ -311,7 +333,7 @@ function App() {
       const problem = next.find(
         (s, i) => !available(p, next.slice(0, i), s.column ?? "", s.action),
       );
-      if (problem && next.length >= steps.length) {
+      if (problem) {
         fail(
           "Check " +
             problem.action +
@@ -323,8 +345,17 @@ function App() {
       }
     }
     plan(next);
+    setEditing(null);
+    parameterize("");
     show(undefined);
     fail("");
+  }
+  function saveTreatment(step: Step) {
+    if (editing === null) {
+      add(step);
+      return;
+    }
+    edit(steps.map((prior, i) => (i === editing ? step : prior)));
   }
   function add(step: Step) {
     if (
@@ -338,10 +369,14 @@ function App() {
 
   const after = preview?.after;
   const features = source?.columns.filter((x) => x !== target) ?? [];
+  const earlier = editing === null ? steps : steps.slice(0, editing);
   const allowed = Object.keys(actions).filter(
-    (a) => p && available(p, steps, feature, a),
+    (a) =>
+      p &&
+      available(p, earlier, feature, a) &&
+      (editing === null || a !== "deduplicate"),
   );
-  const operation = allowed.includes(action) ? action : (allowed[0] ?? "");
+  const operation = allowed.includes(action) ? action : "";
   const needsReview = steps.some((s) =>
     ["clip", "numeric", "drop", "rare", "normalize", "deduplicate"].includes(
       s.action,
@@ -733,9 +768,14 @@ function App() {
               </div>
               <Navigation
                 tab={tab}
-                findings={p.issues.length}
+                findings={Array.from(groupIssues(p).values()).reduce(
+                  (n, g) => n + g.size,
+                  0,
+                )}
                 count={steps.length}
                 visit={(i) => {
+                  setEditing(null);
+                  parameterize("");
                   go(i);
                   fail("");
                 }}
@@ -755,38 +795,50 @@ function App() {
                     Split changes require a fresh analysis of the original
                     records.
                   </p>
-                  {originalFile ? (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        if (
-                          !window.confirm(
-                            "Start a fresh analysis from the original file? Saved versions stay in the library. Unsaved work and guest versions in this workspace will close.",
-                          )
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (
+                        !window.confirm(
+                          user
+                            ? "Create a new library copy from the original upload? Saved versions remain unchanged. The current draft will close."
+                            : "Start again from the original rows? This closes the current guest versions and draft.",
                         )
-                          return;
-                        run("Closing analysis", async () => {
-                          await call("session", token);
-                          report(undefined);
-                          save(undefined);
-                          activate(0);
-                          show(undefined);
-                          record([]);
-                          plan([]);
-                          reject([]);
-                          go(0);
-                          await upload(originalFile);
-                        });
-                      }}
-                    >
-                      Configure a new objective
-                    </button>
-                  ) : (
-                    <p>
-                      Close this dataset and upload the original file to choose
-                      another objective.
-                    </p>
-                  )}
+                      )
+                        return;
+                      run("Preparing original data", async () => {
+                        const fresh = await call<Upload>(
+                          "fresh-analysis",
+                          token,
+                          {},
+                        );
+                        await call("session", token);
+                        report(undefined);
+                        show(undefined);
+                        record([]);
+                        plan([]);
+                        reject([]);
+                        go(0);
+                        choose("explore");
+                        protect("");
+                        strategy("");
+                        assign("");
+                        confirmAvailability(false);
+                        mark("");
+                        overrideKeys("");
+                        exclude("");
+                        keep("");
+                        parameterize("");
+                        pick("");
+                        context({});
+                        ask("");
+                        reply("");
+                        open(fresh);
+                      });
+                    }}
+                  >
+                    Configure a new objective
+                  </button>
                 </details>
               )}
               {tab === 12 && <Relationships p={p} token={token} run={run} />}
@@ -866,8 +918,8 @@ function App() {
                     </button>
                   </div>
                   <p>
-                    Statistical rules can flag valid observations. Only added
-                    steps enter your plan.
+                    Check the evidence before changing values. Unusual records
+                    can be valid.
                   </p>
                   {!p.issues.length && (
                     <article>
@@ -875,72 +927,19 @@ function App() {
                       training.
                     </article>
                   )}
-                  {p.issues.map((i, j) => {
-                    const active = steps.some(
-                      (s) => s.action === i.action && s.column === i.column,
-                    );
-                    return (
-                      <article key={i.id}>
-                        <small>
-                          {i.column || "Dataset"} · {i.count}
-                        </small>
-                        <h3>
-                          {i.kind} · {i.risk}
-                        </h3>
-                        <small>
-                          {i.severity} ·{" "}
-                          {i.percent === null
-                            ? "Aggregate evidence"
-                            : i.percent.toFixed(2) + "% of rows"}
-                        </small>
-                        {rejected.includes(j) ? (
-                          <button
-                            type="button"
-                            onClick={() =>
-                              reject(rejected.filter((x) => x !== j))
-                            }
-                          >
-                            Restore suggestion
-                          </button>
-                        ) : (
-                          <>
-                            <p>
-                              {i.reason} {i.cost}
-                            </p>
-                            <div className="flex gap-2">
-                              {i.action && (
-                                <button
-                                  type="button"
-                                  disabled={
-                                    active ||
-                                    !available(
-                                      p,
-                                      steps,
-                                      i.column ?? "",
-                                      i.action ?? "",
-                                    )
-                                  }
-                                  onClick={() =>
-                                    i.action &&
-                                    add({ action: i.action, column: i.column })
-                                  }
-                                >
-                                  {active ? "In plan" : "Add " + i.action}
-                                </button>
-                              )}
-                              <button
-                                type="button"
-                                disabled={active}
-                                onClick={() => reject([...rejected, j])}
-                              >
-                                Dismiss
-                              </button>
-                            </div>
-                          </>
-                        )}
-                      </article>
-                    );
-                  })}
+                  <Review
+                    profile={p}
+                    steps={steps}
+                    dismissed={rejected}
+                    dismiss={reject}
+                    add={add}
+                    customize={(column, method) => {
+                      select(column);
+                      pick(method);
+                      parameterize("");
+                      go(3);
+                    }}
+                  />
                   {info?.assistant && (
                     <article>
                       <h2>Ask the local model</h2>
@@ -981,6 +980,20 @@ function App() {
                   {tab === 3 && (
                     <article className="space-y-4">
                       <h2>Feature Preparation</h2>
+                      {editing !== null && (
+                        <p>
+                          Editing step {editing + 1}. Save to replace it or{" "}
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setEditing(null);
+                              parameterize("");
+                            }}
+                          >
+                            Cancel editing
+                          </button>
+                        </p>
+                      )}
                       <label>
                         Feature
                         <select
@@ -1011,14 +1024,15 @@ function App() {
                             parameterize("");
                           }}
                         >
+                          <option value="">Choose an operation</option>
                           {allowed.map((a) => (
                             <option key={a} value={a}>
-                              {a}
+                              {actionNames[a]}
                             </option>
                           ))}
                         </select>
                       </label>
-                      {!operation && (
+                      {!allowed.length && (
                         <p>
                           No compatible operation. Select another feature or
                           review existing steps.
@@ -1041,10 +1055,14 @@ function App() {
                         </label>
                       )}
                       <button
-                        disabled={!operation}
+                        disabled={
+                          !operation ||
+                          (["ordinal", "constant"].includes(operation) &&
+                            !parameter.trim())
+                        }
                         type="button"
                         onClick={() =>
-                          add({
+                          saveTreatment({
                             action: operation,
                             ...(["constant", "ordinal"].includes(operation)
                               ? { value: parameter }
@@ -1054,7 +1072,7 @@ function App() {
                           })
                         }
                       >
-                        + Add step
+                        {editing === null ? "+ Add step" : "Save step"}
                       </button>
                     </article>
                   )}
@@ -1065,13 +1083,10 @@ function App() {
                       </button>
                     )}
                     <h2 id="processing-plan">Processing Plan</h2>
+                    <p>{steps.length} treatments</p>
                     <p>
-                      {steps.length} treatments · {rejected.length} findings
-                      dismissed
-                    </p>
-                    <p>
-                      Each version starts from the original split. Remove and
-                      add steps to change order. Deduplication runs first.
+                      Each version starts from the original split. Use the up
+                      arrow to change order. Deduplication runs first.
                     </p>
                     {!steps.length && (
                       <p>
@@ -1081,12 +1096,27 @@ function App() {
                     )}
                     {steps.map((s, i) => (
                       <div
-                        className="flex items-center justify-between mb-3 gap-2"
+                        className="flex flex-wrap items-center justify-between mb-3 gap-2"
                         key={JSON.stringify(s)}
                       >
                         <span title={actions[s.action]}>
-                          {i + 1}. {s.action} · {s.column ?? "rows"} {s.value}
+                          {i + 1}. {actionNames[s.action]} ·{" "}
+                          {s.column ?? "rows"} {s.value}
                         </span>
+                        {s.column && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              select(s.column ?? "");
+                              pick(s.action);
+                              parameterize(s.value ?? "");
+                              setEditing(i);
+                              go(3);
+                            }}
+                          >
+                            Edit
+                          </button>
+                        )}
                         {i > 0 &&
                           s.action !== "deduplicate" &&
                           steps[i - 1].action !== "deduplicate" && (
@@ -1113,6 +1143,7 @@ function App() {
                     <button
                       type="button"
                       className="primary"
+                      disabled={editing !== null}
                       onClick={() =>
                         run("Fitting steps", async () => {
                           show(
@@ -1137,7 +1168,10 @@ function App() {
                       <p>
                         Steps in order ·{" "}
                         {steps
-                          .map((s) => s.action + " " + (s.column ?? ""))
+                          .map(
+                            (s) =>
+                              actionNames[s.action] + " " + (s.column ?? ""),
+                          )
                           .join(" → ") || "No changes"}
                       </p>
                       <p>
@@ -1163,6 +1197,7 @@ function App() {
                             : undefined
                         }
                       />
+                      <Comparison before={p} after={after} />
                       <Changes after={after} />
                       <Metrics p={after} base={p} />
                       <div className="grid lg:grid-cols-2 gap-4">
@@ -1187,15 +1222,7 @@ function App() {
                           onClick={() =>
                             run("Applying", async () => {
                               if (
-                                steps.some((s) =>
-                                  [
-                                    "clip",
-                                    "drop",
-                                    "numeric",
-                                    "normalize",
-                                    "rare",
-                                  ].includes(s.action),
-                                ) &&
+                                needsReview &&
                                 !window.confirm(
                                   "Apply these potentially lossy changes to a new version? Cancel to revise your plan.",
                                 )

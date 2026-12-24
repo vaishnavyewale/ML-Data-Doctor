@@ -3,6 +3,7 @@ export type LibraryItem = { name: string; id: string; created: number };
 export type Step = { value?: string; action: string; column: string | null };
 export type Issue = {
   risk?: string;
+  examples?: number[];
   severity: string;
   percent: number | null;
   id: string;
@@ -23,6 +24,12 @@ export type Profile = {
     percent: number | null;
   }[];
   clipped?: Record<string, number>;
+  distributions?: {
+    column: string;
+    labels: string[];
+    before: number[];
+    after: number[];
+  }[];
   changedExamples?: {
     row: number;
     cells: { column: string; before: string | null; after: string | null }[];

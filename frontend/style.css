@@ -1,9 +1,16 @@
 @import "tailwindcss";
+@source "./Profile.tsx";
+@source "./Visuals.tsx";
+@source "./Comparison.tsx";
 :root {
   font-family: "Segoe UI", system-ui, sans-serif;
   color: #162f39;
   background: #f4f8f8;
   --accent: #086c60;
+  --axis: #37535c;
+  --prior: #516a87;
+  --after: #087567;
+  --secondary: #94470b;
 }
 .wrap {
   width: min(1140px, 92%);
@@ -298,6 +305,10 @@ pre {
   background: #0b1e24;
   color: #e5f0f2;
   --accent: #74e0ce;
+  --axis: #d9eeef;
+  --prior: #a4c3ff;
+  --after: #6cebd5;
+  --secondary: #ffb767;
 }
 [data-theme="dark"]
   :is(header, article, input, button, select, nav, th, textarea, pre, .drop) {
@@ -433,7 +444,7 @@ nav .navgroup button {
 }
 .recharts-cartesian-axis-tick-value,
 .recharts-label {
-  fill: currentColor;
+  fill: var(--axis);
   font-size: 0.8rem;
 }
 [data-theme="dark"] .recharts-default-tooltip {
@@ -446,4 +457,141 @@ nav .navgroup button {
   nav summary {
     font-size: 0.8rem;
   }
+}
+
+.recharts-cartesian-axis text,
+.recharts-label,
+.recharts-text.recharts-label {
+  fill: var(--axis);
+}
+.recharts-cartesian-axis line {
+  stroke: var(--axis);
+}
+.recharts-legend-item-text {
+  color: var(--axis) !important;
+}
+[data-theme="dark"] .logo {
+  color: #102e32;
+}
+:where(
+  select,
+  input,
+  textarea,
+  fieldset,
+  label,
+  .recharts-responsive-container
+) {
+  min-width: 0;
+  max-width: 100%;
+}
+fieldset {
+  min-inline-size: 0;
+}
+nav summary {
+  list-style: revert;
+}
+button,
+summary {
+  touch-action: manipulation;
+}
+small,
+th,
+td,
+.comparison {
+  font-variant-numeric: tabular-nums;
+}
+.issue-group {
+  padding-block: 16px;
+}
+.issue-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr) minmax(0, 1.5fr);
+  align-items: start;
+  gap: 16px;
+  padding: 14px 0;
+  border-top: 1px solid #849c9e61;
+}
+.issue-row:first-of-type {
+  margin-top: 12px;
+}
+.issue-row:last-of-type {
+  padding-bottom: 0;
+}
+.issue-row p {
+  margin: 4px 0;
+  font-size: 0.88rem;
+}
+.issue-row button {
+  font-size: 0.86rem;
+  padding: 8px 12px;
+}
+.issue-row summary {
+  font-weight: 500;
+  font-size: 0.9rem;
+}
+.issue-row details[open] summary {
+  margin-bottom: 8px;
+}
+.issue-row small {
+  text-transform: capitalize;
+}
+.comparison .pair {
+  display: grid;
+  grid-template-columns: minmax(0, 38%) 1fr;
+  gap: 12px;
+  align-items: center;
+  font-size: 0.86rem;
+  margin-top: 12px;
+}
+.track {
+  display: grid;
+  grid-template-columns: 1fr 5ch;
+  align-items: center;
+  text-align: right;
+  gap: 4px;
+}
+.track > span {
+  background: #8a9ea823;
+}
+.track > span > span,
+.swatch {
+  display: block;
+  height: 10px;
+  border-radius: 3px;
+}
+.swatch {
+  display: inline-block;
+  width: 13px;
+  margin-right: 3px;
+}
+.prior {
+  background: var(--prior);
+}
+.next {
+  background: var(--after);
+}
+@media (max-width: 799px) {
+  .issue-row {
+    grid-template-columns: 1fr;
+    gap: 8px;
+  }
+  nav summary,
+  nav button,
+  .navgroup button {
+    min-height: 40px;
+  }
+}
+
+[data-theme="dark"] p[role="status"]:not(.warning) {
+  color: #b6f4e9;
+  background: #14493f;
+}
+[data-theme="dark"] .issue-row small {
+  color: #b6f4e9;
+}
+[data-theme="dark"] .recharts-cartesian-axis-tick-value {
+  fill: #d9eeef;
+}
+.plan-status {
+  position: static;
 }

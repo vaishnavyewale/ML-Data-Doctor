@@ -22,6 +22,10 @@ test("sample, columns, dismissal, preview and export", async ({
   await page.getByText("Add deduplicate").click();
   await page.getByText(/View plan/).click();
   await page.getByText(/Preview changes →/).click();
+  page.once("dialog", async (dialog) => {
+    expect(dialog.message()).toContain("lossy");
+    await dialog.accept();
+  });
   await page.getByText("Apply changes").click();
   const download = page.waitForEvent("download");
   await page.getByText("clean.csv").click();
@@ -92,11 +96,17 @@ test("protected keys, clip review and training charts", async ({
   await page.getByRole("button", { name: "Draw chart" }).click();
   await expect(page.getByText(/25 plotted points/)).toBeVisible();
   await page.getByRole("button", { name: "Dark", exact: true }).click();
+  const axis = page.locator(".recharts-cartesian-axis-tick-value").first();
+  await expect(axis).toHaveCSS("fill", "rgb(217, 238, 239)");
   await page.screenshot({
     path: info.outputPath("relationships-dark.png"),
     fullPage: true,
   });
   await page.getByText(/Review Issues ·/).click();
+  await page.screenshot({
+    path: info.outputPath("issues.png"),
+    fullPage: true,
+  });
   await page.getByText("Add clip", { exact: true }).click();
   await page.getByText(/View plan/).click();
   await expect(
@@ -110,6 +120,42 @@ test("protected keys, clip review and training charts", async ({
     path: info.outputPath("impact.png"),
     fullPage: true,
   });
+  await expect(
+    page.getByRole("heading", { name: "Distribution changes" }),
+  ).toBeVisible();
+  page.once("dialog", async (dialog) => {
+    expect(dialog.message()).toContain("lossy");
+    await dialog.dismiss();
+  });
+  await page.getByText("Apply changes").click();
+  await expect(page.getByText("Proposed result")).toBeVisible();
   await page.getByText(/Keep extremes/).click();
   await expect(page.getByText(/No steps selected/)).toBeVisible();
+});
+
+test("keyboard navigation and compact layout", async ({ page }, info) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto("/");
+  const sample = page.getByRole("button", { name: /Explore a sample/ });
+  await sample.focus();
+  await page.keyboard.press("Enter");
+  const analyze = page.getByRole("button", { name: /Analyze dataset/ });
+  await analyze.focus();
+  await page.keyboard.press("Enter");
+  const group = page.locator("summary").filter({ hasText: "Data Preparation" });
+  await group.focus();
+  await page.keyboard.press("Enter");
+  await page.keyboard.press("Tab");
+  await expect(
+    page.getByRole("button", { name: /Review Issues/ }),
+  ).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(page.getByText("Add median")).toBeVisible();
+  await page.screenshot({
+    path: info.outputPath("issues-mobile.png"),
+    fullPage: true,
+  });
+  expect(
+    await page.evaluate(() => document.documentElement.scrollWidth),
+  ).toBeLessThanOrEqual(390);
 });

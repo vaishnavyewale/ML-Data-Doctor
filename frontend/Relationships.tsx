@@ -206,6 +206,8 @@ export function Relationships({
                     >
                       <CartesianGrid strokeOpacity={0.2} />
                       <XAxis
+                        stroke="var(--axis)"
+                        tick={{ fill: "var(--axis)" }}
                         tickFormatter={tick}
                         dataKey="x"
                         type="number"
@@ -217,8 +219,15 @@ export function Relationships({
                           offset: -8,
                         }}
                       />
-                      <YAxis tickFormatter={tick} width={65} />
                       <YAxis
+                        stroke="var(--axis)"
+                        tick={{ fill: "var(--axis)" }}
+                        tickFormatter={tick}
+                        width={65}
+                      />
+                      <YAxis
+                        stroke="var(--axis)"
+                        tick={{ fill: "var(--axis)" }}
                         yAxisId="right"
                         orientation="right"
                         tickFormatter={tick}
@@ -230,22 +239,27 @@ export function Relationships({
                         isAnimationActive={false}
                         name={y + " (left)"}
                         dataKey="y"
-                        stroke="#139d8c"
-                        dot={false}
+                        stroke="var(--after)"
+                        strokeWidth={2}
+                        dot={data.points.length < 2}
                       />
                       <Line
                         isAnimationActive={false}
                         name={z + " (right)"}
                         dataKey="z"
-                        stroke="#c87a1c"
+                        stroke="var(--secondary)"
+                        strokeWidth={2}
+                        strokeDasharray="6 3"
                         yAxisId="right"
-                        dot={false}
+                        dot={data.points.length < 2}
                       />
                     </LineChart>
                   ) : (
                     <ScatterChart margin={{ bottom: 20, left: 15 }}>
                       <CartesianGrid strokeOpacity={0.2} />
                       <XAxis
+                        stroke="var(--axis)"
+                        tick={{ fill: "var(--axis)" }}
                         tickFormatter={tick}
                         dataKey="x"
                         type="number"
@@ -257,6 +271,8 @@ export function Relationships({
                         }}
                       />
                       <YAxis
+                        stroke="var(--axis)"
+                        tick={{ fill: "var(--axis)" }}
                         type="number"
                         dataKey="y"
                         name={y}

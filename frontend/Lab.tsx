@@ -314,6 +314,7 @@ type Drift = {
   added: string[];
   removed: string[];
   review: number;
+  excludedIdentifiers?: string[];
   note: string;
   features: {
     name: string;
@@ -325,7 +326,41 @@ type Drift = {
     current?: number[];
   }[];
 };
+type TaskResult = {
+  detail?: string;
+  rows?: number;
+  missing?: number;
+  affected?: number;
+  review?: number;
+  results?: unknown[];
+};
+function formatTime(seconds: number) {
+  return new Date(seconds * 1000).toLocaleString();
+}
+function taskSummary(result: TaskResult | null) {
+  if (!result) return "No result was recorded.";
+  if (result.detail) return result.detail;
+  if (result.rows !== undefined)
+    return (
+      result.rows +
+      " training rows, " +
+      result.missing +
+      " missing cells" +
+      (result.affected === undefined
+        ? "."
+        : ", " + result.affected + " rows affected in this preview.")
+    );
+  if (result.review !== undefined)
+    return result.review + " features require drift review.";
+  if (result.results)
+    return (
+      result.results.length +
+      " preprocessing strategies compared by cross-validation. Holdout untouched."
+    );
+  return "Review the technical details for this task.";
+}
 type Job = {
+  started: number | null;
   created: number;
   updated: number;
   version: number;
@@ -369,13 +404,21 @@ export function Lab({
     [threshold, limit] = useState(0.2),
     [jobs, update] = useState<Job[]>([]),
     [kind, job] = useState("profile"),
-    [details, display] = useState("");
+    [details, display] = useState<{
+      name: string;
+      state: string;
+      result: TaskResult | null;
+    }>(),
+    [pollError, pollFailed] = useState("");
   const supervised = "target" in settings && !!settings.target;
   const download = (k: string) =>
     run("Preparing report", async () => {
       await call("export/" + k, token);
     });
-  const refresh = async () => update(await call<Job[]>("jobs/" + id));
+  const refresh = async () => {
+    update(await call<Job[]>("jobs/" + id));
+    pollFailed("");
+  };
   const start = useEffectEvent(() => {
     run("Loading tools", async () => {
       if (user) list(await call<LibraryItem[]>("library"));
@@ -389,7 +432,7 @@ export function Lab({
     try {
       await refresh();
     } catch {
-      display("Refresh failed. Check your connection and refresh manually.");
+      pollFailed("Refresh failed. Check your connection and refresh manually.");
     }
   });
   useEffect(() => {
@@ -563,6 +606,12 @@ export function Lab({
               {drift.removed.join(", ") || "none"}
             </p>
             <p>{drift.note}</p>
+            {!!drift.excludedIdentifiers?.length && (
+              <p>
+                Identifiers excluded from comparison:{" "}
+                {drift.excludedIdentifiers.join(", ")}
+              </p>
+            )}
             {drift.features.map((f) => (
               <details key={f.name}>
                 <summary>
@@ -581,8 +630,15 @@ export function Lab({
                         Current: f.current?.[i],
                       }))}
                     >
-                      <XAxis dataKey="i" />
-                      <YAxis />
+                      <XAxis
+                        stroke="var(--axis)"
+                        tick={{ fill: "var(--axis)" }}
+                        dataKey="i"
+                      />
+                      <YAxis
+                        stroke="var(--axis)"
+                        tick={{ fill: "var(--axis)" }}
+                      />
                       <Tooltip />
                       <Bar dataKey="Reference" fill="#157968" />
                       <Bar dataKey="Current" fill="#df8d34" />
@@ -678,7 +734,8 @@ export function Lab({
     );
   return (
     <article className="space-y-4">
-      <h2>Processing jobs</h2>
+      <h2>Background Tasks</h2>
+      {pollError && <p role="alert">{pollError}</p>}
       {!user ? (
         <p>Sign in before uploading to use the persistent queue.</p>
       ) : (
@@ -692,6 +749,12 @@ export function Lab({
             </select>
           </label>
           {kind === "drift" && datasets}
+          {kind === "evaluation" && (!supervised || !head) && (
+            <p className="warning">
+              Choose a supervised ML objective above and apply a version before
+              queueing evaluation.
+            </p>
+          )}
           <p>
             Uses the active saved recipe. Background evaluation uses the linear
             family with three folds.
@@ -719,14 +782,41 @@ export function Lab({
           <button type="button" onClick={() => run("Refreshing", refresh)}>
             Refresh status
           </button>
+          {!jobs.length && <p>No recent tasks for this dataset.</p>}
           {jobs.map((j) => (
             <div className="entry" key={j.id}>
-              <small>
-                Version {j.version} · queued{" "}
-                {new Date(j.created * 1000).toLocaleString()} · updated{" "}
-                {new Date(j.updated * 1000).toLocaleString()}
-              </small>
-              {j.kind} · {j.state}
+              <div>
+                <b>
+                  {j.kind} / v{j.version} / {j.state}
+                </b>
+                <p>
+                  Queued {formatTime(j.created)}
+                  {j.started && " / started " + formatTime(j.started)}
+                  {j.state !== "queued" && j.state !== "running" && (
+                    <>
+                      {" "}
+                      / ended {formatTime(j.updated)}
+                      {j.started &&
+                        " / " +
+                          (j.updated - j.started).toFixed(2) +
+                          " s elapsed"}
+                    </>
+                  )}
+                </p>
+              </div>
+              {j.state === "failed" && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    run("Retrying", async () => {
+                      await call("job/" + j.id + "/retry", token, {});
+                      await refresh();
+                    })
+                  }
+                >
+                  Retry task
+                </button>
+              )}
               {["running", "queued"].includes(j.state) ? (
                 <>
                   <progress />
@@ -753,9 +843,18 @@ export function Lab({
                   type="button"
                   onClick={() =>
                     run("Opening", async () =>
-                      display(
-                        JSON.stringify(await call("job/" + j.id), null, 2),
-                      ),
+                      display({
+                        ...(await call<{
+                          state: string;
+                          result: TaskResult | null;
+                        }>("job/" + j.id)),
+                        name:
+                          j.kind +
+                          " / v" +
+                          j.version +
+                          " / " +
+                          formatTime(j.created),
+                      }),
                     )
                   }
                 >
@@ -765,10 +864,16 @@ export function Lab({
             </div>
           ))}
           {details && (
-            <details open>
-              <summary>Task result details</summary>
-              <pre>{details}</pre>
-            </details>
+            <section aria-live="polite">
+              <h3>
+                {details.name} / {details.state}
+              </h3>
+              <p>{taskSummary(details.result)}</p>
+              <details>
+                <summary>Technical details</summary>
+                <pre>{JSON.stringify(details.result, null, 2)}</pre>
+              </details>
+            </section>
           )}
         </>
       )}
