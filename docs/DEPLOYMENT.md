@@ -1,8 +1,25 @@
 # Local deployments
 
-Follow [Windows setup](../README.md). Local mode has one API process, per-process workspaces, SQLite and one local task thread. Compose builds the React distribution and runs one non-root Python API, migration task and a separate Linux RQ worker sharing volume storage. PostgreSQL and Redis have named volumes. Generate private hex secrets once with scripts/setup.ps1. Keep .env private. Run `docker compose up --build` or `docker compose --profile monitoring up --build`. Check `docker compose ps` and /ready, then run scripts/stack_smoke.py on disposable infrastructure with registration enabled. This leaves a synthetic test account. Stop with `docker compose down`, preserving volumes.
+Follow [Windows setup](../README.md). Local mode has one API process, per-process workspaces, SQLite and one local task thread. Compose builds the React distribution and runs one non-root Python API, migration task and a separate Linux RQ worker sharing volume storage. PostgreSQL and Redis have named volumes. Use the same project name, private .env and storage when reopening volumes.
 
-Before any shared environment, disable registration after provisioning, enable DOCTOR_HTTPS=1 behind TLS, set trusted hosts, restrict diagnostics, enforce reverse proxy limits and verify recovery. A separate private S3-compatible service needs an existing bucket, endpoint, region and narrowly scoped credentials. Both API and worker must reach it. Default storage is local. No public deployment is configured.
+## Start, stop and recover
+
+Follow the [quick start](../README.md) for Docker Desktop in Linux container mode. The starter creates .env only when absent, builds the image and waits for migrations, worker and API readiness. To customize settings before the first startup, run scripts/setup.ps1 separately once. The equivalent Compose commands after configuration are below.
+
+~~~powershell
+docker compose --profile monitoring up -d --build --wait --wait-timeout 240
+docker compose --profile monitoring ps -a
+Invoke-RestMethod http://127.0.0.1:8000/ready
+docker compose --profile monitoring stop
+docker compose --profile monitoring up -d --no-build --wait --wait-timeout 240
+~~~
+
+- Use http://127.0.0.1:8000 to create the initial account. Disable registration after enrollment. The default 30-day policy expires saved datasets by creation date. Set DOCTOR_RETENTION_DAYS=0 to disable expiry and recreate the services before importing long-lived data.
+- Check Grafana at http://127.0.0.1:3000 with the admin password from .env. Allow time for provisioning. Inspect the ML Data Doctor dashboard for request failures and worker availability. Confirm a real job completes after worker interruption.
+- For port conflicts set DOCTOR_PORT and DASHBOARD_PORT to free ports. The starter reports the bindings. PostgreSQL, Redis and Prometheus use internal networking only. Shell variables override .env. Check for unintended AWS settings before launching.
+- If startup fails, inspect docker compose ps -a and docker compose logs --tail 40 migrate app worker privately. A completed migration exits successfully. Check storage permissions, database readiness, credentials and available memory before retrying. Changing .env alone cannot rotate an initialized database password. Back up before upgrading. See [recovery](RECOVERY.md).
+
+Before any shared environment, disable registration after provisioning, explicitly pass DOCTOR_HTTPS=1 to the API behind TLS using a separate deployment configuration, set trusted hosts, restrict diagnostics, enforce reverse proxy limits and verify recovery. A separate private S3-compatible service needs an existing bucket, endpoint, region and narrowly scoped credentials. Both API and worker must reach it. Default storage is local. No public deployment is configured.
 
 ```mermaid
 flowchart LR
@@ -10,6 +27,14 @@ flowchart LR
   PushOrPR --> ComposeBuild --> Migrate --> Smoke
   Browser --> DependencyAudit
 ```
+
+## Local security boundary
+
+The default stack is for a trusted local machine. The API and workers run as a non-root account with no-new-privileges, a 2 GiB memory limit and a two-CPU cap per container. The database, queue and Prometheus have no published host ports. Protect host access, the Docker socket, volumes and .env. Local HTTP does not encrypt traffic. Internal Redis assumes trusted clients on the Compose network. Use a dedicated shell without unrelated cloud credentials.
+
+Account sessions use HttpOnly and SameSite Strict. The application verifies library ownership and workspace tokens. A required client header guards state changes. Content limits, plain upload names, generated object keys, workbook and parsed-cell budgets, and restricted scalar inputs constrain ingestion. Formula-like CSV and Excel text is escaped. Review imports as text and keep downloaded pipelines private. Never load serialized Python artifacts from an untrusted source. RQ uses JSON and validates requests loaded from SQL.
+
+The API logs route names, request identifiers, status and timing. Application tests check that selected sensitive fields stay out of logs. Container and third-party diagnostics can contain infrastructure details, so inspect and redact before sharing. Browser checks cover focused keyboard navigation, chart contrast and selected responsive layouts. Neither these checks nor successful dependency resolution is a security or accessibility certification.
 
 ## Disposable integration check on Windows
 
@@ -39,8 +64,10 @@ Stop on any nonzero exit and inspect the affected service before proceeding. Use
 
 The optional --restart test requires COMPOSE_PROJECT_NAME matching doctorverify followed by lowercase letters or digits and verifies the app port before stopping services. It checks that an absent worker produces 503, then submits a profile while the worker is offline. It stops the API, queue and database, starts the stack again and waits for the pending job to finish. The test reopens the approved version through the saved login, checks preprocessing in a second job and verifies exact CSV row alignment and PDF boundaries. It deletes only its generated dataset. Each run leaves one synthetic account. Omit --restart for a check without service interruption.
 
-## Runtime evidence
+## Earlier runtime evidence
 
 Docker Desktop on Windows, Linux Engine 29.10.2 and Compose 5.8.1. The multi-stage image built successfully. The API and worker ran as UID 1000. PostgreSQL 17.12 accepted SQL and applied 3752431279f8 with no drift reported by Alembic. Redis responded to PING with append-only persistence enabled. The smoke test recovered the queued job and approved version after a graceful restart. The three-row case returned values 1, 3 and 5 after median imputation. Grafana provisioned six panels. Its Prometheus proxy returned a healthy doctor target and worker gauge following recovery.
 
-This verifies the shared filesystem adapter, one RQ worker and graceful restart on one host. External S3, abrupt failure during a job, backup restoration, multiple hosts and remote CI require separate evidence.
+## Current local verification
+
+A clean Git archive built the frontend and Python image and created private settings with the PowerShell starter. The existing-settings path preserved its file hash. Alembic reported no schema changes at 8c93e1154f02. Health checks, private service bindings, API UID 1000, dashboard health, worker results and CSV/PDF downloads passed. The shared-volume restart test preserved queued work and saved versions. A separate [recovery drill](RECOVERY.md) covers two workers and independent emulated S3 recovery. Multi-host operation, remote CI for this candidate and provider durability remain unverified.

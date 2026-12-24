@@ -6,6 +6,11 @@
 flowchart LR
     U[React dashboard] -->|HTTP bytes and JSON| A[FastAPI]
     A --> W[Token scoped memory]
+    A --> DB[(Ownership, recipes, receipts and job states)]
+    A --> Objects[(Local or S3 originals)]
+    A --> Queue[Redis] --> Worker[RQ workers]
+    Worker --> DB
+    Worker --> Objects
     A --> L[Validated temporary file]
     L --> P[Pandas frame]
     P --> S[Fixed partition]
@@ -46,20 +51,22 @@ sequenceDiagram
 
 The UI is a private, stateful dashboard. React renders the active screen, TypeScript describes payloads and Tailwind supplies layout utilities. Vite produces static assets. A second Next.js server would duplicate routing for this single page. FastAPI serves both the built assets and the API so the browser stays on one origin. Development uses Vite's proxy. UI state and bearer tokens stay in memory. There is no browser storage of uploaded content.
 
-FastAPI dependency injection resolves the workspace before each authorized operation. Upload reading is asynchronous and parsing goes to a worker thread. Synchronous endpoints run in FastAPI's thread pool. A process-wide reentrant lock serializes critical workspace changes, including fitting and export. This is simple for one local user but limits throughput. A background task prunes stale entries every 30 seconds. Access also checks expiry. Closing removes the registry reference. Restart clears all sessions.
+FastAPI dependency injection resolves the workspace before each authorized operation. Upload reading is asynchronous and parsing goes to a worker thread. Synchronous endpoints run in FastAPI's thread pool. Workspace operations use a per-workspace mutex. A process-local registry maps bearer tokens to active workspaces. Guest work ends on expiry, close or restart. Signed-in users have a separate HttpOnly account cookie and can reopen owned datasets. Run one API process. Increasing RQ worker count does not distribute the registry.
 
-The original specification mentions PostgreSQL and cloud storage. This local release intentionally avoids persistent storage of private datasets. Durability comes from explicit exports. Multi-worker deployment would require authenticated ownership, a shared store, retention controls, resource quotas and a concurrency strategy. Do not run the current process on a public interface.
+Development uses SQLite and a local executor by default. Compose runs migrations against PostgreSQL and queues job IDs in Redis using JSON serialization. Workers claim SQL jobs and validate their stored request before reconstructing owned data. Each dataset combines immutable source bytes, a checksum for new uploads and SQL events. Restore selects a prior head and verifies the output fingerprint. A different objective starts with a fresh copy of the original.
+
+The browser shares one ordered plan across review, feature preparation and preview. Grouped findings retain individual evidence. Before and after distributions use common boundaries or category labels. scripts/demo_data.py uses the Python engine to generate synthetic reports and downloads for frontend/demo.
 
 Pandas maintains column names and row indices. NumPy builds distributions. Scikit-learn Pipeline chains named, ordered DataFrame transformers. ColumnTransformer normally applies disjoint transformations in parallel. Sequential steps here can operate on the same column, for example creating a missing flag before filling and scaling. A row filter stays outside the pipeline to preserve alignment with outcomes. No user expression or model output is executed.
 
 ## Integrity invariants
 
-- The file name never becomes a server path. Input bytes go to a generated temporary folder and are removed on context exit.
-- An objective and split are immutable per workspace. Structural type inference happens during file decoding across all rows. Profiling statistics and fitted preprocessing use training rows. Overlap detection intentionally compares feature hashes across both partitions.
+- The file name never becomes a server path. Account uploads persist under generated keys. Guest parsing does not add a library entry.
+- An objective and split are immutable per workspace. File decoding validates the table structure. Numeric schema inference, profiling statistics and fitted preprocessing use training rows. Incompatible holdout values fail validation. Overlap detection intentionally compares feature hashes across both partitions.
 - An updated preview supersedes the previous ticket. Applying promotes the exact candidate shown. Editing a draft in React clears its visible ticket. Saved versions do not accumulate transformations. History records full plans. Only the latest applied result can be exported directly.
 - Quality flags can remain after application. Users must check inference-time availability, group effects and task suitability independently. Optional model output is plain text.
 
-## Repository map
+## Selected repository paths
 
 ```text
 src/ml_data_doctor/

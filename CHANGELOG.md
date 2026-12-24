@@ -2,6 +2,12 @@
 
 ## 1.0 candidate (unreleased)
 
+- Group related findings, show affected source examples, edit a shared processing plan and compare distributions on common bins. Review clipping evidence before accepting a lossy change.
+- Configure supervised objectives from a fresh copy of the original. Preserve prior versions and show task timings, summaries and retry actions separately from activity history.
+- Verify new saved originals by checksum before replay and defer failed storage cleanup until after SQL commits. Back up SQL and originals together before upgrading to migration 8c93e1154f02. Legacy uploads do not gain retrospective checksums.
+- Start the local stack with scripts/start.ps1. Verify independent emulated object restoration, concurrent RQ claims and worker interruption on disposable infrastructure.
+- Build an isolated static demonstration from three precomputed synthetic datasets. Publication remains pending owner review.
+
 - Protect padded identifiers and long decimal mantissas during training inference and reject incompatible holdouts. Review inferred types before replaying older recipes.
 - Bound the default experiment duration by the worker limit. Expire interrupted jobs and allow explicit retry.
 - Validate object endpoints and response sizes, close response streams and bound S3 retries.

@@ -2,13 +2,36 @@
 
 A local, explainable workspace for preparing tabular data for machine learning. A missing age might indicate a skipped survey question. A repeated purchase might be real. The application shows evidence, recommends options and waits for you to choose.
 
-## Try it on Windows 11
+## Run the full application on Windows
+
+Use a checkout containing this candidate and Docker Desktop running Linux containers with Compose v2 or newer. The first build needs network access for the pinned packages and base images. Docker builds the frontend and serves it through FastAPI. Host Python and Node are optional for this path.
+
+From the project root in PowerShell run the following command. Keep the project directory and private .env together across restarts.
+
+~~~powershell
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/start.ps1 -Monitoring
+~~~
+
+Open [ML Data Doctor](http://127.0.0.1:8000) and choose **Sign in or create a local account**. Create the first account using a password of 12 to 128 characters. The app requires login in Compose. The generated .env enables registration and sets **30 days of retention from creation**. To retain saved data indefinitely set DOCTOR_RETENTION_DAYS=0 before importing, then rerun the command. Set DOCTOR_REGISTRATION=0 after creating the required accounts and rerun it. Existing .env files are preserved. Check their settings before startup.
+
+Omit -Monitoring if you do not need [Grafana](http://127.0.0.1:3000/d/doctor-overview/ml-data-doctor). The dashboard uses admin and the private DASHBOARD_PASSWORD from .env. Only the application and optional dashboard publish loopback ports. See [deployment](docs/DEPLOYMENT.md) for alternate ports and troubleshooting.
+
+~~~powershell
+# Check readiness and stop gracefully, preserving named volumes
+Invoke-RestMethod http://127.0.0.1:8000/ready
+docker compose --profile monitoring stop
+# Restart with the existing image
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/start.ps1 -Monitoring -NoBuild
+~~~
+
+Back up the matching SQL and original files together before upgrading. Never remove the named volumes to fix a startup error. [Recovery instructions](docs/RECOVERY.md) cover both storage adapters.
+
+## Develop without Docker on Windows 11
 
 Use Python 3.13 and Node 24. Keep the Windows environment outside OneDrive. For a fresh checkout only, create the environment if the target directory is absent and install the locked dependencies. Skip installation for an already provisioned checkout. Keep the old .venv intact.
 
 ```powershell
-git clone https://github.com/vaishnavyewale/ML-Data-Doctor.git
-cd ML-Data-Doctor
+# From the root of this checkout
 $doctorEnv = Join-Path $HOME '.venvs/ml-data-doctor'
 if (!(Test-Path -LiteralPath $doctorEnv)) {
     py -3.13 -m venv $doctorEnv
@@ -29,13 +52,13 @@ Open [the local application](http://127.0.0.1:8000). Stop with Ctrl+C. Build bef
 
 ## A five-minute walkthrough
 
-1. Choose **Explore a sample dataset**, then **Analyze dataset**. This sends ten synthetic rows through the same API as file uploads. For your own data, use UTF-8 comma-delimited CSV or the first sheet of an XLSX with unique headers.
-2. Check **Overview** and inspect city in **Columns**. The initial example score is 87.75 because 39 of 40 cells are filled and 9 of 10 rows are distinct.
-3. Open **Findings**. For this exercise, add median imputation and deduplication. Dismiss suggestions you do not want. In **Prepare**, verify that deduplication runs first. Consider other operations only if justified.
+1. Choose **Explore a sample dataset**, then **Analyze dataset**. This sends ten synthetic rows through the same API as file uploads. For your own data, use UTF-8 comma-delimited CSV or the first sheet of an XLSX with unique headers. Flat scalar Parquet input is also supported.
+2. Check **Overview** and inspect city in **Explore Data / Column Analysis**. The initial completeness times uniqueness score is 87.75 because 39 of 40 cells are filled and 9 of 10 rows are distinct.
+3. Open **Data Preparation / Review Issues**. For this exercise, add median imputation and deduplication. Dismiss suggestions you do not want. In **Processing Plan**, verify that deduplication runs first. Consider other operations only if justified.
 4. Preview. The sample now has nine rows and the missing age is 32. Review remaining issues before applying. Each version starts from the original split.
-5. Apply and download the **ZIP bundle**. It contains processed training data, an optional holdout, JSON report, history, configuration and a fitted sklearn pipeline. Close the dataset when done.
+5. Confirm the lossy step only after reviewing removed rows. Apply and download the bundle in **Compare & Export**. It contains processed training data, an optional holdout, JSON report, history, configuration and a fitted sklearn pipeline. Close the dataset when done.
 
-For prediction choose classification or regression, confirm the outcome and reserve a holdout **before** analysis. Classification uses stratification for complete outcomes. Exploration fits all rows. Do not use its output for independent model evaluation.
+For prediction choose classification or regression, confirm the outcome and reserve a holdout **before** analysis. Select suitable features and review shuffle, stratification and the seed. To change the objective on a saved analysis, start a fresh copy from the original and recheck the plan. Run a baseline from **Advanced Tools / Experiments** after approval. Exploration fits all rows. Do not use its output for independent model evaluation.
 
 ## Architecture and capabilities
 
@@ -106,10 +129,26 @@ The [performance report](docs/PERFORMANCE.md) includes measured CPU timings thro
 - Local mode uses one API process, six active workspaces and a 30-minute default idle timeout. Guest state is temporary. Registered accounts can persist metadata in SQLite and original uploads in local storage. Protect .doctor, private downloads and backups. Use synthetic data until infrastructure and retention have been verified.
 - Defaults are 5 MiB, 50,000 rows, 100 columns and 500,000 input cells. Up to 150 transformed features and 1.5 million transformed feature cells. Workbook archive expansion is limited to 20 MB. Excel formatting and formulas are not preserved. Use values, not formulas. Empty fields are missing. Literal NA and NULL are text. Numeric inference can change notation and precision. Check parsed identifiers.
 - CSV and Excel exports prefix formula-like text with an apostrophe. Import untrusted fields as text with formula evaluation disabled. Reports and model artifacts can reveal sensitive information.
-- Set `$env:DOCTOR_TTL="1800"` or `$env:DOCTOR_MAX_BYTES="5242880"` before startup. See [.env.example](.env.example) for variable names. No automatic .env loading. To enable optional explanations, set DOCTOR_MODEL to an already installed model name on a trusted local-only Ollama server at 127.0.0.1 port 11434. Only questions and aggregate counts are sent. Do not include private values in questions.
+- Set `$env:DOCTOR_TTL="1800"` or `$env:DOCTOR_MAX_BYTES="5242880"` before startup. See [.env.example](.env.example) for variable names. Uvicorn alone does not read .env. Compose does. To enable optional explanations, set DOCTOR_MODEL to an already installed model name on a trusted local-only Ollama server at 127.0.0.1 port 11434. Only questions and aggregate counts are sent. Do not include private values in questions.
 - See the [Compose guide](docs/DEPLOYMENT.md) for the separate PostgreSQL and RQ configuration. The isolated local stack passed migration, queue persistence, worker processing, monitoring and export checks. See the [restart test](docs/DEPLOYMENT.md#disposable-integration-check-on-windows).
 
 See the [recovery guide](docs/RECOVERY.md) and [release checklist](docs/REQUIREMENTS_MATRIX.md) before deploying. A labeled recommendation benchmark and broader browser testing remain open.
+
+## Static sample demonstration
+
+Build with the existing development environment from the repository root. Use a fresh output folder for each run. The demo includes only three synthetic datasets and their precomputed Python results. It has no upload service, account system or live model execution.
+
+~~~powershell
+$out = Join-Path $env:TEMP ("doctor-public-" + [guid]::NewGuid())
+Push-Location frontend
+.\node_modules\.bin\vite.cmd build demo --outDir $out
+Pop-Location
+$env:PYTHONPATH = 'src'
+& "$HOME/.venvs/ml-data-doctor/Scripts/python.exe" scripts/demo_data.py $out
+node frontend/demo/check.mjs $out
+~~~
+
+The browser check requires the existing Playwright Chromium installation. Only the generated folder is a static hosting candidate. Inspect it before any publication. The repository link may still point to an earlier revision until the owner approves synchronization.
 
 ## Guides
 

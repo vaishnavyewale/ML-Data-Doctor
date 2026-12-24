@@ -1,5 +1,16 @@
 # Development checkpoint
 
+## Local review candidate after ff0c787
+
+No publication or push. Keep the existing exploration stack stopped. Preserve the original unstaged Lab, main and Playwright changes, owner pause notes and untracked documents. No host package changes.
+
+- Reused reviewff0c787 for the interrupted drill. 0a4030a adds source receipts, scoped post-commit deletion, task starts and safe retry. 323e150, 64e9fb3 and ea2dd7d add original-based objective changes, grouped evidence, plan editing, comparisons, task details and static sample fixes.
+- 5e2db2a passed a clean archive installation and setup, migration check, loopback bindings, UID 1000, Grafana health, log pattern check, queued restart, CSV/PDF and the independent two-worker drill. The final batch varies four plans on one immutable split. The earlier seed-changing test correctly failed. Independent Moto restore is separate from durable provider verification.
+- scripts/test.ps1 passed 93 backend tests at 88.46%, one component test, production build and five Chromium journeys. Ruff, formatting, mypy, pip check and demo type checks passed. ff7c19a consolidates remaining identifier evidence found during screenshot review.
+- The clean ff7c19a image ml-data-doctor:reviewff7c19a passed the install, migration, safety, queue and export smoke checks. Five Chromium journeys passed against its extracted UI. Restart with -NoBuild preserved settings. All readiness checks and the six-panel dashboard passed. No generated passwords appeared in the inspected API or worker logs. Test stacks stopped. No existing volumes touched.
+- Static build passed three sample journeys and nine downloads. Local screenshots under %TEMP%/doctor-tests-e8aba72a-4bc3-4a67-a053-a5aa796cd499 and %TEMP%/doctor-static-2m7JFD. Demo output under %TEMP%/doctor-public-f17336c5-c560-484f-911a-c59fe38a3699 is disposable. No public deployment.
+- Next step is owner product review on the committed candidate with synthetic data. See README and docs/REQUIREMENTS_MATRIX.md for setup and remaining gates. Resolve local benchmark, browser/accessibility and review gaps, then recheck dependencies and CI on the intended revision when authorized. Provider durability and multi-host behavior remain unverified. Earlier pause notes below are historical.
+
 ## 2026-12-24 release review from 57704bc
 
 Local candidate only. Recovery drill and runbook in scripts/recovery_drill.py and docs/RECOVERY.md. PostgreSQL restore, byte comparison, replay, Alembic check, three dependency outages, RQ kill after claim, duplicate submission, expiry, manual retry and object removal passed. The 15-second drill caught an invalid 30-second experiment default. Failed payload validation now terminates the job. Moto is memory-backed and was paused to simulate an outage. Redis recovery included a worker restart.

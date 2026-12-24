@@ -4,43 +4,41 @@ Status covers each whole phase. Listed test evidence applies only to exercised p
 |ID|Requirement|Status|Implementation and docs|Verification|Remaining limitations|
 |---|---|---|---|---|---|
 |00–01|Preserve work and audit|Verified|INITIAL_AUDIT.md, IMPLEMENTATION_PLAN.md|Clean 910c5c2 baseline, 23 pytest and 2 Playwright passed|Local scope|
-|02|Modular architecture|In progress|ARCHITECTURE_DECISIONS.md, api.py, library.py, database.py|Local HTTP journeys passed|Route separation pending|
-|03|Ingestion, storage, search|In progress|profiler/upload.py, storage.py, accounts.py|test_integrity, test_analysis, test_platform|Production object provider and resource stress checks|
-|04–05|Profiles and detection|In progress|profiler/advanced.py, detectors/checks.py|test_analysis, test_engine|Semantic types, richer evidence and detector coverage|
-|06–07|Readiness and leakage|In progress|validation/, preprocessing/engine.py|test_analysis, test_integrity|Upstream provenance, more scoring and temporal tests|
-|08–09|Recommendations and transformations|In progress|recommendations/, preprocessing/engine.py|test_integrity, workflow.spec.ts|Conflict handling, recommendation benchmark, additional techniques|
-|10|Version recipes and branches|In progress|versions.py, library.py|test_platform, platform.spec.ts|Retirement, concurrent and failure review|
-|11|Model comparisons|In progress|evaluation.py|Eight model cases, group and time tests|Hard limits and richer candidate selection|
-|12|Reproducible downloads|In progress|exports.py, reports.py, replay.py|test_reports pagination and test_platform ZIP refit and four PDF exports passed|Large exports and cross-platform reproduction|
-|13|Drift|In progress|drift.py|Synthetic changes and browser drift|Scheduled checks and saved summaries|
-|14|Contracts|In progress|contracts.py|test_analysis, test_platform CLI and API|Contract history UX and additional validation|
-|15|Dashboard|In progress|frontend/main.tsx, Lab.tsx, Library.tsx|3 Chromium journeys including PDF download and 1 component test|Accessibility, visual refinements, other browsers|
-|16|Users, SQL, migration|In progress|accounts.py, database.py, migrations/|SQLite migration, ownership and conflict tests|Retention review and provider testing|
-|17|Jobs|In progress|jobs.py|Local lifecycle and distributed interruption in 22b|Manual retry verified in 22b. Hard cancellation and queued exports remain open|
-|18|Defensive controls|In progress|api.py, storage.py, accounts.py|test_safety, test_platform, dependency audit|Review production isolation after local audits|
-|19|Operations|In progress|operations.py|Local metrics, outage readiness and recovery in 22b|Worker histogram aggregation and independent object backup|
-|20|Performance and scalability|In progress|docs/PERFORMANCE.md|Local measurements below|Network, concurrency and real services remain open|
+|02|Modular architecture|In progress|ARCHITECTURE_DECISIONS.md, api.py, library.py, database.py|Working domain modules exercised by API, library, Compose and static builds|Further route separation remains open|
+|03|Ingestion, storage, search|In progress|profiler/upload.py, storage.py, accounts.py|test_integrity, test_analysis, test_platform, verified hashes and restore in 22c|Provider durability and sustained resource stress remain open|
+|04–05|Profiles and detection|In progress|profiler/advanced.py, detectors/checks.py|test_analysis, test_employee and test_engine cover padded keys, missing values, repeats, common bins and clipping evidence|Broader semantic types and detector coverage remain open|
+|06–07|Readiness and leakage|In progress|validation/, preprocessing/engine.py|test_analysis, test_integrity, test_employee and browser objective change from original|Upstream provenance cannot be inferred. Additional temporal and scoring cases remain open|
+|08–09|Recommendations and transformations|In progress|recommendations/, preprocessing/engine.py|Identifier restrictions, invalid plans, train-only fits, edited plans, clipping cancellation and deduplication checked|Labeled recommendation benchmark, exhaustive conflicts and further techniques remain open|
+|10|Version recipes and branches|In progress|versions.py, library.py|test_platform, platform.spec.ts, original-copy workflow, recipe fingerprints and rollback checks|Multi-client edit contention and retirement review remain open|
+|11|Model comparisons|In progress|evaluation.py|Eight model cases, group and time tests, Chromium supervised experiment|Hard resource enforcement for every estimator and richer candidate selection remain open|
+|12|Reproducible downloads|In progress|exports.py, reports.py, replay.py|test_reports, test_platform ZIP refit, four PDF exports and exact CSV/PDF smoke checks|Large exports and cross-platform reproduction remain open|
+|13|Drift|In progress|drift.py|Synthetic changes and browser comparison, identifier exclusions|Scheduled checks and saved summaries remain open|
+|14|Contracts|In progress|contracts.py|Draft tests, CLI, API and Chromium rule workflow|Contract history UX and broader constraint review remain open|
+|15|Dashboard|In progress|frontend/main.tsx, Review.tsx, Comparison.tsx, Lab.tsx, Library.tsx|Five Chromium journeys, component test, keyboard focus, phone and tablet widths, dark chart ticks, shared plan, grouped evidence and paired bars|Manual product review, screen readers and non-Chromium browsers pending|
+|16|Users, SQL, migration|In progress|accounts.py, database.py, migrations/|SQLite migrations and ownership tests, Alembic check on PostgreSQL, independent restore and account smoke|Retention policy review and external providers remain open|
+|17|Jobs|In progress|jobs.py|Task details and retry authorization, separate history, concurrent SQL claims, invalid payload, expiry and worker loss in 22c|Hard cancellation, queued exports and load testing remain open|
+|18|Defensive controls|In progress|api.py, storage.py, accounts.py|test_safety, test_platform, private bindings, UID 1000, response headers, log checks and upload/export restrictions|Local threat model only. Refresh dependency audits before publication. Hosted TLS and isolation require separate review|
+|19|Operations|In progress|operations.py|Local metrics, outage recovery, SQL backup and separate object restore in 22c|Worker metrics aggregation and off-host recovery remain open|
+|20|Performance and scalability|In progress|docs/PERFORMANCE.md|Retained bounded local measurements in 20a and two-worker correctness in 22c|No sustained service load or network throughput results|
 |20a|Bounded local benchmarks|Verified|benchmarks/measure.py, benchmarks/local_api.py, scripts/benchmark.ps1, PERFORMANCE.md|tests/test_benchmark.py passed. Mixed 1k/10k/100k, categorical and numeric 1k, local API and queue|No network load or service timings. Million-row inputs exceed the configured budget|
-|21|Tests|In progress|tests/, frontend/*.spec.ts, summary.test.tsx|72 pytest, 88.83% statement coverage including benchmark tests|Multi-worker concurrency and load checks|
-|22|Compose and scripts|In progress|Dockerfile, compose.yaml, scripts/|Build and restart test passed, see 22a|Process-local PowerShell execution required under Restricted policy|
+|21|Tests|In progress|tests/, frontend/*.spec.ts, summary.test.tsx|93 backend tests at 88.46%, one component test, five Chromium workflows and three static samples|Load, cross-browser and broader accessibility checks pending|
+|22|Compose and scripts|In progress|Dockerfile, compose.yaml, scripts/start.ps1, DEPLOYMENT.md|Clean archive Compose build, first-run settings, existing-file preservation, migrations, restart and shutdown|Additional OS and host combinations unverified. PowerShell execution policy may require process-local invocation|
 |22a|Single-host infrastructure integration|Verified|compose.yaml, Dockerfile, scripts/stack_smoke.py, DEPLOYMENT.md|PostgreSQL migration and persisted version, queued Redis job, RQ profiling and preprocessing, HTTP 503 and recovery, CSV, PDF, Grafana and Prometheus|One worker, local volume, graceful restart only|
 |22b|Recovery and S3 adapter|Verified|scripts/recovery_drill.py, scripts/drill.yaml, RECOVERY.md|PostgreSQL dump and restore, original byte comparison, recipe replay, Moto upload and deletion, outages, killed RQ worker, duplicate suppression and explicit retry|Single worker, surviving memory bucket, Redis recovery includes worker restart|
-|23|CI and gated deployment|In progress|.github/workflows/verify.yml|Local checks, YAML parsing|Application and Services passed at supplied baseline. New commits and deployment gate unverified|
-|24–26|Repository and learning documentation|In progress|Existing README and docs, this matrix|README, recovery guide and candidate notes updated. Learning chapters pending|Synchronize expanded scope and chapters|
-|27|GitHub|In progress|main, local commits|Fetch matched baseline|Publication pending release review|
-|28–29|Independent release review and scorecard|Not started|Pending|None|Complete after integration|
-|30|Recovery log|Implemented|PROGRESS.md, this file|Local checkpoint|Update at each milestone|
-|31|Final delivery|In progress|PROGRESS.md|Local candidate review|Final release pending|
+|22c|Independent restore and concurrent workers|Verified|scripts/recovery_drill.py, RECOVERY.md|Clean 5e2db2a archive, PostgreSQL restored to a separate database and object bytes to a second Moto service with the source offline. Two distinct claims, abrupt loss, duplicate suppression, expiry, retry, four valid plans and deletion passed|One host, memory-backed S3 emulation and manual Redis worker restart. Provider durability unverified|
+|22d|Static demonstration|Verified|frontend/demo, scripts/demo_data.py|Fresh build, three synthetic samples, three JSON reports, six CSV and three PDF downloads. Chromium desktop and phone checks|Local static server only. Hosting and publication require review|
+|23|CI and gated deployment|In progress|.github/workflows/verify.yml|Local checks passed. Application and Services passed at supplied baseline 57704bc|New remote CI and deployment gate unverified|
+|24–26|Repository and learning documentation|In progress|Existing README and docs, this matrix|Candidate notes, README, API, architecture, recovery and deployment guides updated|Further learning chapters and review of legacy topic guides remain open|
+|27|GitHub|In progress|main, local commits|Focused commits on main, local tracking reference only|Push and publication require owner approval|
+|28–29|Independent release review and scorecard|Not started|Pending|Automated checks recorded separately|Independent manual review and sign-off pending|
+|30|Recovery log|Implemented|PROGRESS.md, this file|Local checkpoint records commits, evidence and next steps|Refresh after manual review|
+|31|Final delivery|In progress|PROGRESS.md|Candidate and demonstration reviewed locally by automation|Publication and release decision pending|
 
+## Candidate evidence and remaining gates
 
-DEP-02 | Verified locally. Resumed 4aca0db with 55 backend tests passing (89% statements), 3 browser and 1 component tests passing, build, Ruff and mypy successful. Replaced ReportLab with pypdf in exports.py. tests/test_reports.py passed separately. pip check, pip-audit and npm audit clean on installed environments. Universal lock installation pending CI.
+The original 28 tracked rows remain intact. Two additional scoped checks record independent recovery and the static demo. Across 30 rows, six are verified in their stated scope, one is implemented, 22 are in progress and one awaits independent review. Parent phases overlap their subchecks, so this is a status count and cannot establish a percentage of product completion.
 
-
-ENV-03 / PDF-12 / ML-07 | Verified on Windows. Original .venv preserved. External ~/.venvs/ml-data-doctor uses requirements-dev.lock, ignored VS Code interpreter setting and Playwright external test paths. 60 tests passed with 89% statement coverage, 1 component and 3 browser passes, production build passed. Synthetic API reports rendered independently (1 quality, 2 readiness, 4 drift, 13 evaluation pages). Corrected stream typing, mypy passed. Four tests reject derived features from excluded roles. Next verify service diagnostics and Compose.
-
-
-OPS-19 / CI-23 | In progress. Compose, worker, Grafana provisioning, smoke script and verify.yml added. YAML and dashboard JSON parsed, metrics gating tested. 61 backend tests passed (89%), Ruff, pip check and pip-audit passed. Docker CLI unavailable here. Service runtime, Linux migration and remote CI remain unverified.
-
-## Candidate scorecard
-
-Of 28 tracked rows, 4 are verified within their listed scope, 1 is implemented, 22 are in progress and 1 awaits independent review. These rows combine phases and nested checks, so the verified row count does not measure feature completion. The optional local explanation model is outside the tested path. The supplied green CI baseline applies to 57704bc only.
+- **Local application**. The committed ff7c19a archive built from a clean tree with Docker Desktop. The image passed startup, migration consistency, non-root API, private networking, queue execution, CSV/PDF and shutdown checks. All five Playwright workflows passed against its extracted UI. The broader restart and recovery evidence uses 5e2db2a with the same backend. The subsequent change affects preview wording and grouping only.
+- **Local review still needed**. Validate the experience manually, including keyboard and assisted navigation, representative data and version restoration. Resolve or explicitly disposition open local requirements such as the labeled recommendation benchmark and broader browser coverage. Recheck audits and CI on the intended release revision. The optional local model was outside this run.
+- **Hosted requirements**. External provider durability, off-host backup restoration, capacity, privileged access, TLS, monitoring aggregation and failover need separate evidence before any hosted processing. The static demo does not process public uploads.
+- **Earlier checkpoints**. DEP-02 and ENV-03 / PDF-12 / ML-07 covered installed-environment dependency checks, the external Python environment, PDF rendering and excluded derivatives. OPS-19 / CI-23 previously lacked Docker runtime access. Rows 22a through 22c now supply local service evidence. Historical green CI applies only to the supplied baseline.
