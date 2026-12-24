@@ -165,11 +165,22 @@ assert ws.materialize(1)[3]['value'].tolist()==[1,3,5]
     retry = call(route, task)["id"]
     assert retry != job and smoke.job_result(retry)["rows"] == 3
     assert state() == "failed"
-    batch = [
-        call(route, dict(kind="profile", settings={"seed": i}))["id"] for i in range(4)
-    ]
+    # Keep saved split settings immutable and vary the treatments instead.
+    batch = []
+    for action in ("median", "mean", "indicator", "constant"):
+        step = {"action": action, "column": "value"}
+        if action == "constant":
+            step["value"] = "2"
+        job_id = call(
+            route, dict(kind="preprocess", settings={}, plan={"steps": [step]})
+        )["id"]
+        batch.append(job_id)
     assert len(set(batch)) == 4
-    assert all(smoke.job_result(k)["rows"] == 3 for k in batch)
+    results = [smoke.job_result(k) for k in batch]
+    assert [r["rows"] for r in results] == [3] * 4
+    assert [r["missing"] for r in results] == [0, 0, 1, 0]
+    assert results[3]["sample"][1][0] == 2
+    assert results[2]["columns"][-1]["name"] == "value__missing"
     assert sql("SELECT count(*) FROM jobs WHERE state IN ('running','queued')") == "0"
     call("/api/library/" + key, method="DELETE")
     assert not call("/api/library")
