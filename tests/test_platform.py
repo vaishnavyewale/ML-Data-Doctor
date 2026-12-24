@@ -397,3 +397,20 @@ def test_upload_transport_and_log_privacy(client, caplog):
     assert result.headers["x-content-type-options"] == "nosniff"
     assert "frame-ancestors 'none'" in result.headers["content-security-policy"]
     assert "camera=()" in result.headers["permissions-policy"]
+
+
+def test_supervised_fork_never_uses_processed_input(client):
+    signup(client)
+    key = create(client)
+    client.post("/api/analyze", json={}).raise_for_status()
+    apply(client)
+    fresh = client.post("/api/fresh-analysis", json={}).raise_for_status().json()
+    assert fresh["head"] == 0 and not fresh["history"] and fresh["id"] != key
+    assert storage.get(fresh["id"]) == storage.get(key) == DATA
+    client.headers["Authorization"] = "Bearer " + fresh["token"]
+    result = client.post("/api/analyze", json=CFG).raise_for_status().json()
+    assert result["heldOut"] == 16 and result["rows"] == 64
+    original = (
+        client.post("/api/library/" + key + "/open", json={}).raise_for_status().json()
+    )
+    assert original["head"] == 1 and original["settings"]["task"] == "explore"

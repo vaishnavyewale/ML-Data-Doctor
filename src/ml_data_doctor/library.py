@@ -42,17 +42,7 @@ def save(ws, raw, name, extension):
         raise
 
 
-def load(owner, key):
-    with db.transaction() as session:
-        d = db.owned(session, owner, key)
-        receipt = session.get(db.ObjectReceipt, key)
-        records = list(
-            session.scalars(
-                select(db.Record)
-                .where(db.Record.dataset == key)
-                .order_by(db.Record.sequence)
-            )
-        )
+def verified_source(key, receipt):
     try:
         raw = storage.get(key)
     except storage.STORE_ERRORS as exc:
@@ -65,6 +55,21 @@ def load(owner, key):
             409,
             "Original differs from the saved dataset. Restore the matching file before replay.",
         )
+    return raw
+
+
+def load(owner, key):
+    with db.transaction() as session:
+        d = db.owned(session, owner, key)
+        receipt = session.get(db.ObjectReceipt, key)
+        records = list(
+            session.scalars(
+                select(db.Record)
+                .where(db.Record.dataset == key)
+                .order_by(db.Record.sequence)
+            )
+        )
+    raw = verified_source(key, receipt)
     frame = read_upload(raw, d.extension, Options(**d.options))
     ws = Workspace(frame, owner, key, d.options, d.revision)
     head = 0

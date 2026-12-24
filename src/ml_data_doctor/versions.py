@@ -11,7 +11,7 @@ from fastapi import HTTPException
 from . import database as db
 from .preprocessing.engine import Plan, Settings, execute, split
 from .profiler.advanced import fingerprint
-from .validation.compare import assess
+from .validation.compare import assess, distributions
 
 
 @dataclass
@@ -96,6 +96,9 @@ class Workspace:
                 after["changedExamples"].append(dict(row=int(idx), cells=differences))
         after["removedColumns"] = [c for c in original if c not in train]
         after["addedColumns"] = [c for c in train if c not in original]
+        after["distributions"] = distributions(
+            original, train, self.before["columns"], after["columns"]
+        )
         after["affected"] = int(changed.sum()) + len(original) - len(train)
         after["removed"] = len(original) - len(train)
         return secrets.token_urlsafe(20), plan, after, train, test, model

@@ -286,6 +286,27 @@ def close(authorization: str = Header(default=""), ws: Workspace = Depends(works
     return {"closed": True}
 
 
+@app.post("/api/fresh-analysis")
+def fresh_analysis(ws: Workspace = Depends(workspace)):
+    """Fork the original, never the active version or its fitted parameters."""
+    with ws.mutex:
+        fresh = Workspace(ws.source.copy(), ws.owner, options=dict(ws.options))
+        if not ws.owner:
+            return attach(fresh, "Original copy")
+        with db.transaction() as session:
+            saved = db.owned(session, ws.owner, ws.key)
+            receipt = session.get(db.ObjectReceipt, ws.key)
+        raw = library.verified_source(ws.key, receipt)
+        name = saved.name[:88] + " (new split)"
+        result = attach(fresh, name)
+        try:
+            library.save(fresh, raw, name, saved.extension)
+        except Exception:
+            expire([fresh.key])
+            raise
+        return result
+
+
 @app.post("/api/analyze")
 def analyze(cfg: Settings, ws: Workspace = Depends(workspace)):
     with ws.mutex:

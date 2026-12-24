@@ -1,7 +1,9 @@
 """Surface remaining issues, including repeated rows across partitions."""
 
+import numpy as np
 import pandas as pd
 
+from ..detectors.checks import fences
 from ..preprocessing.engine import Settings
 from ..profiler.advanced import augment
 from ..profiler.report import profile
@@ -79,6 +81,20 @@ def assess(train: pd.DataFrame, test: pd.DataFrame | None, cfg: Settings) -> dic
     for issue in report["issues"]:
         c = issue["column"]
         action = issue["action"]
+        kind = issue["kind"]
+        if kind == "duplicates":
+            issue["examples"] = train.index[train.duplicated()][:8].tolist()
+        elif kind in {"empty", "missing"}:
+            issue["examples"] = train.index[train[c].isna()][:8].tolist()
+        elif kind == "outliers":
+            low, high = fences(train[c].dropna())
+            issue["examples"] = train.index[(train[c] < low) | (train[c] > high)][
+                :8
+            ].tolist()
+        elif kind == "identifier":
+            issue["examples"] = train.index[train[c].duplicated() & train[c].notna()][
+                :8
+            ].tolist()
         if c is not None and c in ignored:
             issue["action"] = None
             if c in keys_protected and issue["kind"] in {"missing", "high cardinality"}:
@@ -100,10 +116,58 @@ def assess(train: pd.DataFrame, test: pd.DataFrame | None, cfg: Settings) -> dic
         else:
             seen.add((action, c))
             issue["risk"] = (
-                "High"
+                "Low"
+                if action == "indicator"
+                else "High"
                 if action
                 in {"drop", "clip", "numeric", "deduplicate", "rare", "normalize"}
                 else "Moderate"
             )
     report["readiness"] = assess_readiness(report, train, test, cfg)
     return report
+
+
+def distributions(original, result, before_columns, after_columns):
+    """Use common edges or labels so bar lengths are directly comparable."""
+    columns = {c["name"]: c for c in after_columns}
+    output = []
+    for col in before_columns:
+        name = col["name"]
+        if (
+            col["role"] != "feature"
+            or name not in columns
+            or col["numeric"] != columns[name]["numeric"]
+        ):
+            continue
+        old, new = original[name].dropna(), result[name].dropna()
+        if not len(old) or not len(new) or old.equals(new):
+            continue
+        if col["numeric"]:
+            lo, hi = (
+                min(float(old.min()), float(new.min())),
+                max(float(old.max()), float(new.max())),
+            )
+            edges = np.unique(np.linspace(lo, hi, 9))
+            if len(edges) < 2:
+                continue
+            counts = [
+                np.histogram(x.to_numpy(dtype=float), bins=edges)[0].tolist()
+                for x in (old, new)
+            ]
+            labels = [
+                f"[{a:.8g}, {b:.8g}{']' if i == len(edges) - 2 else ')'}"
+                for i, (a, b) in enumerate(zip(edges, edges[1:]))
+            ]
+        else:
+            freq = [x.value_counts() for x in (old, new)]
+            keys = freq[0].add(freq[1], fill_value=0).nlargest(8).index
+            labels = list(map(str, keys))
+            counts = [x.reindex(keys, fill_value=0).tolist() for x in freq]
+            if any(len(x) > len(keys) or not x.index.isin(keys).all() for x in freq):
+                labels.append("Remaining levels (combined)")
+                for row, x in zip(counts, freq):
+                    row.append(int(x.sum()) - sum(row))
+        output.append(
+            dict(column=name, labels=labels, before=counts[0], after=counts[1])
+        )
+    return output

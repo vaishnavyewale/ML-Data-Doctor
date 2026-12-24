@@ -107,3 +107,25 @@ def test_key_cannot_hide_partition_overlap():
         Settings(task="classification", target="y", holdout=0.3, shuffle=False)
     )
     assert "split overlap" in report["readiness"]["blockers"]
+
+
+def test_common_distribution_counts_and_affected_rows():
+    ws = Workspace(read_upload(employees(), ".csv"))
+    before = ws.configure(Settings())
+    assert next(i for i in before["issues"] if i["kind"] == "outliers")["examples"] == [
+        97
+    ]
+    after = ws.candidate(
+        Plan(
+            steps=[
+                dict(action="deduplicate"),
+                dict(action="median", column="age"),
+                dict(action="clip", column="salary"),
+            ]
+        )
+    )[2]
+    charts = {r["column"]: r for r in after["distributions"]}
+    assert "employee_id" not in charts
+    assert sum(charts["age"]["before"]) == 94 and sum(charts["age"]["after"]) == 98
+    assert sum(charts["team"]["before"]) == 100 and sum(charts["team"]["after"]) == 98
+    assert charts["salary"]["before"][-1] == 1 and charts["salary"]["after"][-1] == 0
