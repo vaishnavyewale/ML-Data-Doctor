@@ -306,3 +306,94 @@ def test_queue_prerequisites(client):
             ).status_code
             == 422
         )
+
+
+def test_corrupt_source_and_deferred_delete(client, monkeypatch):
+    signup(client)
+    key = create(client)
+    raw = storage.get(key)
+    with monkeypatch.context() as patch:
+        patch.setattr(storage, "get", lambda _: b"x,y\n0,1")
+        assert client.post(f"/api/library/{key}/open", json={}).status_code == 409
+
+    def offline(_):
+        raise OSError("synthetic outage")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(storage, "remove", offline)
+        response = client.delete("/api/library/" + key)
+        assert response.status_code == 202 and response.json()["cleanupPending"]
+        assert storage.get(key) == raw
+        assert client.post(f"/api/library/{key}/open", json={}).status_code == 404
+    with monkeypatch.context() as patch:
+        patch.setattr(storage, "location", lambda: "different backend")
+        database.cleanup()
+        assert storage.get(key) == raw
+    database.cleanup()
+    with pytest.raises(FileNotFoundError):
+        storage.get(key)
+    assert database.remove_pending(key)
+
+
+def test_rollback_preserves_original(client, monkeypatch):
+    signup(client)
+    key = create(client)
+    from sqlalchemy.orm import Session
+
+    with monkeypatch.context() as patch:
+
+        def rollback(self, obj):
+            raise RuntimeError("failed SQL delete")
+
+        patch.setattr(Session, "delete", rollback)
+        assert client.delete("/api/library/" + key).status_code == 500
+    database.cleanup()
+    assert storage.get(key) == DATA
+    assert client.post(f"/api/library/{key}/open", json={}).status_code == 200
+
+
+def test_retry_is_owned_and_terminal(client, monkeypatch):
+    account = signup(client)
+    key = create(client)
+    monkeypatch.setattr(jobs.pool, "submit", lambda *a: None)
+    first = client.post(
+        "/api/jobs/" + key, json=dict(kind="profile", settings={})
+    ).json()["id"]
+    retry = "/api/job/" + first + "/retry"
+    assert client.post(retry, json={}).status_code == 409
+    jobs.finish(first, "failed")
+    signup(client)
+    assert client.post(retry, json={}).status_code == 404
+    client.post("/api/login", json=account).raise_for_status()
+    second = client.post(retry, json={}).raise_for_status().json()["id"]
+    assert first != second and client.post(retry, json={}).json()["id"] == second
+    jobs.perform(second)
+    latest = client.get("/api/jobs/" + key).json()[0]
+    assert latest["state"] == "completed"
+    assert latest["created"] <= latest["started"] <= latest["updated"]
+
+
+def test_upload_transport_and_log_privacy(client, caplog):
+    import logging
+
+    secret = "internal-synthetic-value"
+    caplog.set_level(logging.INFO, logger="uvicorn.error")
+    assert (
+        client.post(
+            "/api/upload?extension=.csv&name=../directory", content=DATA
+        ).status_code
+        == 422
+    )
+    assert client.post("/api/upload?extension=.exe", content=DATA).status_code == 422
+    result = client.post(
+        "/api/upload?extension=.csv&name=" + secret,
+        content=("x,y\n" + secret + ",1").encode(),
+    )
+    token = result.raise_for_status().json()["token"]
+    client.headers["Authorization"] = "Bearer " + token
+    assert client.post("/api/analyze", json={}).status_code == 200
+    assert secret not in caplog.text and token not in caplog.text
+    assert "no-store" in result.headers["cache-control"]
+    assert result.headers["x-content-type-options"] == "nosniff"
+    assert "frame-ancestors 'none'" in result.headers["content-security-policy"]
+    assert "camera=()" in result.headers["permissions-policy"]

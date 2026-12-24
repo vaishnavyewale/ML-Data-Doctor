@@ -1,5 +1,8 @@
 """Store immutable originals and reconstruct approved versions on demand."""
 
+import hashlib
+
+from fastapi import HTTPException
 from sqlalchemy import select
 
 from . import database as db
@@ -16,6 +19,9 @@ def save(ws, raw, name, extension):
     try:
         with db.transaction() as session:
             session.add(
+                db.ObjectReceipt(id=ws.key, checksum=hashlib.sha256(raw).hexdigest())
+            )
+            session.add(
                 db.Dataset(
                     id=ws.key,
                     owner=ws.owner,
@@ -25,13 +31,21 @@ def save(ws, raw, name, extension):
                 )
             )
     except Exception:
-        storage.remove(ws.key)
+        # A connection failure during COMMIT does not prove rollback.
+        # Recheck against SQL before compensating. Leave unconfirmed objects intact.
+        with db.transaction() as check:
+            if not check.get(db.Dataset, ws.key) and not check.get(
+                db.ObjectReceipt, ws.key
+            ):
+                check.add(db.ObjectReceipt(id=ws.key, delete_from=storage.location()))
+        db.remove_pending(ws.key)
         raise
 
 
 def load(owner, key):
     with db.transaction() as session:
         d = db.owned(session, owner, key)
+        receipt = session.get(db.ObjectReceipt, key)
         records = list(
             session.scalars(
                 select(db.Record)
@@ -39,7 +53,19 @@ def load(owner, key):
                 .order_by(db.Record.sequence)
             )
         )
-    frame = read_upload(storage.get(key), d.extension, Options(**d.options))
+    try:
+        raw = storage.get(key)
+    except storage.STORE_ERRORS as exc:
+        raise HTTPException(
+            503,
+            "Original unavailable. Check storage and restore the matching backup before retrying.",
+        ) from exc
+    if receipt and receipt.checksum != hashlib.sha256(raw).hexdigest():
+        raise HTTPException(
+            409,
+            "Original differs from the saved dataset. Restore the matching file before replay.",
+        )
+    frame = read_upload(raw, d.extension, Options(**d.options))
     ws = Workspace(frame, owner, key, d.options, d.revision)
     head = 0
     for event in records:

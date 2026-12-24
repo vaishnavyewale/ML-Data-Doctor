@@ -73,8 +73,8 @@ app.include_router(accounts.router)
 app.include_router(operations.router)
 
 
-@app.middleware("http")
-async def guard(request: Request, call_next):
+def rejection(request: Request):
+    """Reject invalid transport metadata before parsing an untrusted body."""
     if request.method == "POST":
         size = request.headers.get("content-length", "")
         limit = MAX_BYTES if request.url.path == "/api/upload" else 65536
@@ -86,7 +86,12 @@ async def guard(request: Request, call_next):
             )
     if request.method == "DELETE" and request.headers.get("x-doctor") != "1":
         return JSONResponse({"detail": "Missing client header."}, 403)
-    response = await operations.observe(request, call_next)
+    return None
+
+
+@app.middleware("http")
+async def guard(request: Request, call_next):
+    response = rejection(request) or await operations.observe(request, call_next)
     response.headers.update(
         {
             "Cache-Control": "no-store",
@@ -225,6 +230,15 @@ async def upload(
 ):
     if accounts.REQUIRED and not owner:
         raise HTTPException(401, "Sign in first.")
+    if (
+        any(ord(char) < 32 for char in name)
+        or "/" in name
+        or "\\" in name
+        or name.strip() in {"", ".", ".."}
+    ):
+        raise HTTPException(422, "Choose a plain file name without a path.")
+    if len(request.headers.get("x-import", "")) > 16384:
+        raise HTTPException(413, "Import options exceed the size limit.")
     options = Options.model_validate_json(
         unquote(request.headers.get("x-import", "{}"))
     )
@@ -258,8 +272,10 @@ def reopen(key: str, owner=Depends(accounts.require)):
 
 @app.delete("/api/library/{key}")
 def delete(key: str, owner=Depends(accounts.require)):
-    db.purge(owner, key)
+    complete = db.purge(owner, key)
     expire([key])
+    if not complete:
+        return JSONResponse({"deleted": True, "cleanupPending": True}, status_code=202)
     return {"deleted": True}
 
 
@@ -530,8 +546,9 @@ def submit(key: str, task: jobs.Task, owner=Depends(accounts.require)):
 def job_list(key: str, owner=Depends(accounts.require)):
     with db.transaction() as session:
         db.owned(session, owner, key)
-        items = session.scalars(
-            select(db.Job)
+        items = session.execute(
+            select(db.Job, db.JobStart.started)
+            .outerjoin(db.JobStart, db.JobStart.id == db.Job.id)
             .where(db.Job.dataset == key)
             .order_by(db.Job.created.desc())
             .limit(30)
@@ -543,9 +560,10 @@ def job_list(key: str, owner=Depends(accounts.require)):
                 kind=j.request.get("kind", "unknown"),
                 created=j.created,
                 updated=j.updated,
+                started=started,
                 version=j.request.get("version", 0),
             )
-            for j in items
+            for j, started in items
         ]
 
 
@@ -557,6 +575,19 @@ def job(key: str, owner=Depends(accounts.require)):
             raise HTTPException(404, "Unavailable job.")
         db.owned(session, owner, item.dataset)
         return dict(state=item.state, result=item.result)
+
+
+@app.post("/api/job/{key}/retry")
+def retry(key: str, owner=Depends(accounts.require)):
+    with db.transaction() as session:
+        item = session.get(db.Job, key)
+        if not item:
+            raise HTTPException(404, "Unavailable job.")
+        db.owned(session, owner, item.dataset)
+        if item.state != "failed":
+            raise HTTPException(409, "Only failed tasks can be retried.")
+        task = jobs.Task.model_validate(item.request)
+    return {"id": jobs.submit(owner, item.dataset, task)}
 
 
 @app.delete("/api/job/{key}")

@@ -77,6 +77,7 @@ def perform(key):
         )
         if not change.rowcount:
             return
+        session.add(db.JobStart(id=key))
         job = session.get(db.Job, key)
         owner = session.get(db.Dataset, job.dataset).owner
         queued.observe(max(0, time.time() - job.created))
@@ -132,12 +133,14 @@ def perform(key):
                 "detail": "Invalid task input. Review feature roles, class support, split and step order."
             },
         )
-    except HTTPException:
+    except HTTPException as exc:
         finish(
             key,
             "failed",
             {
-                "detail": "Workspace or version unavailable. Reopen the dataset and verify the saved recipe."
+                "detail": "Storage unavailable. Verify the original before retrying."
+                if exc.status_code == 503
+                else "Workspace or version unavailable. Reopen the dataset and verify the saved recipe."
             },
         )
     except OSError:
@@ -213,7 +216,11 @@ def submit(owner, key, task):
         else:
             pool.submit(perform, job_id)
     except Exception as exc:
-        finish(job_id, "failed")
+        finish(
+            job_id,
+            "failed",
+            {"detail": "Queue unavailable. Retry when the worker and Redis are ready."},
+        )
         raise HTTPException(503, "Queue unavailable.") from exc
     return job_id
 

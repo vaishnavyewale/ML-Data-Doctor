@@ -9,6 +9,7 @@ export function Library({
   open: (v: Upload) => void;
   user: string;
 }) {
+  const [notice, notify] = useState("");
   const [name, set] = useState(""),
     [password, pass] = useState(""),
     [q, search] = useState(""),
@@ -76,6 +77,7 @@ export function Library({
   return (
     <article className="mt-6">
       <h2>Dataset library</h2>
+      {notice&&<p role="status" className="warning">{notice}</p>}
       <div className="flex flex-wrap gap-2 items-end">
         <label className="grow">
           Search by name
@@ -113,7 +115,8 @@ export function Library({
                 confirm("Permanently delete the source, history and results?")
               )
                 run("Deleting", async () => {
-                  await call("library/" + i.id, "", undefined, "", "DELETE");
+                  const result=await call<{cleanupPending?:boolean}>("library/" + i.id, "", undefined, "", "DELETE");
+                  if(result.cleanupPending) notify("Removed from your library. Original file deletion is pending. The server retries once storage is available.");
                   list(items.filter((v) => v.id !== i.id));
                 });
             }}

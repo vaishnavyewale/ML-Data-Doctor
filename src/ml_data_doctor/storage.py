@@ -1,15 +1,30 @@
 """Immutable source blobs, addressed only by generated UUIDs."""
 
+import hashlib
 import os
 from contextlib import closing
 from pathlib import Path
 from urllib.parse import urlsplit
 from uuid import UUID
 
+from botocore.exceptions import BotoCoreError, ClientError
+
 from .config import MAX_BYTES
+
+STORE_ERRORS = (OSError, BotoCoreError, ClientError, RuntimeError)
 
 HOME = Path(os.getenv("DOCTOR_HOME", ".doctor"))
 BUCKET = os.getenv("DOCTOR_BUCKET")
+
+
+def location() -> str:
+    """Bind pending deletions to their original backend without recording credentials."""
+    scope = (
+        f"{os.getenv('DOCTOR_ENDPOINT')}/{BUCKET}"
+        if BUCKET
+        else str((HOME / "objects").resolve())
+    )
+    return hashlib.sha256(scope.encode()).hexdigest()
 
 
 def remote():

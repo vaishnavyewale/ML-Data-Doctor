@@ -69,19 +69,37 @@ def drill():
         "-ec",
         "pg_dump -U doctor -Fc doctor >/tmp/drill.dump && createdb -U doctor recovered && pg_restore -U doctor -d recovered --exit-on-error /tmp/drill.dump",
     )
+    # Snapshot the only synthetic original outside both object stores.
     python(f"""
+from pathlib import Path
+from ml_data_doctor import storage
+key={key!r}
+assert [x["Key"] for x in storage.remote().list_objects_v2(Bucket=storage.BUCKET)["Contents"]]==[key]
+Path('/tmp/original.backup').write_bytes(storage.get(key))
+""")
+    run("pause", "s3")
+    try:
+        python(f"""
 import os
+from pathlib import Path
+os.environ["DOCTOR_ENDPOINT"]="http://restored:5000"
+os.environ["DOCTOR_BUCKET"]="independent-copy"
 os.environ['DOCTOR_DATABASE']=os.environ['DOCTOR_DATABASE'].rsplit('/',1)[0]+'/recovered'
 from ml_data_doctor import database as db, library, storage
 key={key!r}
 with db.transaction() as session:
     owner=session.get(db.Dataset,key).owner
+    assert session.get(db.ObjectReceipt,key).checksum
+storage.remote().create_bucket(Bucket=storage.BUCKET)
+storage.put(key,Path('/tmp/original.backup').read_bytes())
 assert storage.get(key)=={smoke.source!r}
 ws,_=library.load(owner,key)
 assert ws.history[-1]['version']==1
 assert ws.materialize(1)[3]['value'].tolist()==[1,3,5]
 """)
-    print("Restored SQL and checked original bytes and version replay")
+    finally:
+        run("unpause", "s3")
+    print("Independent SQL and object restore passed with the source offline")
     route = "/api/jobs/" + key
     task = dict(kind="profile", settings={})
     for service in ("db", "s3", "queue"):
@@ -121,21 +139,38 @@ assert ws.materialize(1)[3]['value'].tolist()==[1,3,5]
         )
     )
     job = call(route, task)["id"]
+    second = call(route, dict(kind="preprocess", settings={}, plan=smoke.plan))["id"]
+    assert job != second
 
     def state():
         return call("/api/job/" + job)["state"]
 
-    eventually(lambda: state() == "running")
+    eventually(
+        lambda: (
+            state() == "running" and call("/api/job/" + second)["state"] == "running"
+        )
+    )
+    assert sql("SELECT count(*) FROM jobs WHERE state='running'") == "2"
+    assert all(item["started"] for item in call(route) if item["state"] == "running")
+    print("Concurrent workers claimed distinct tasks")
     assert call(route, task)["id"] == job
     run("kill", "worker")
     sql(
         "SELECT pg_terminate_backend(pid) FROM pg_locks WHERE relation='records'::regclass AND mode='AccessExclusiveLock' AND granted"
     )
     run("start", "worker")
-    eventually(lambda: state() == "failed")
+    eventually(
+        lambda: state() == "failed" and call("/api/job/" + second)["state"] == "failed"
+    )
     retry = call(route, task)["id"]
     assert retry != job and smoke.job_result(retry)["rows"] == 3
     assert state() == "failed"
+    batch = [
+        call(route, dict(kind="profile", settings={"seed": i}))["id"] for i in range(4)
+    ]
+    assert len(set(batch)) == 4
+    assert all(smoke.job_result(k)["rows"] == 3 for k in batch)
+    assert sql("SELECT count(*) FROM jobs WHERE state IN ('running','queued')") == "0"
     call("/api/library/" + key, method="DELETE")
     assert not call("/api/library")
     python(
@@ -176,7 +211,9 @@ def main():
             "-c",
             "from ml_data_doctor import storage as s; s.remote().create_bucket(Bucket=s.BUCKET)",
         )
-        run("up", "--no-build", "--wait", "--wait-timeout", "240")
+        run(
+            "up", "--no-build", "--scale", "worker=2", "--wait", "--wait-timeout", "240"
+        )
         smoke.base = "http://" + run("port", "app", "8000")
         assert smoke.base.startswith("http://127.0.0.1:")
         drill()
