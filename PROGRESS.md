@@ -1,6 +1,14 @@
 # Development checkpoint
 
-## Current state
+## 2026-12-24 release review from 57704bc
+
+Local candidate only. Recovery drill and runbook in scripts/recovery_drill.py and docs/RECOVERY.md. PostgreSQL restore, byte comparison, replay, Alembic check, three dependency outages, RQ kill after claim, duplicate submission, expiry, manual retry and object removal passed. The 15-second drill caught an invalid 30-second experiment default. Failed payload validation now terminates the job. Moto is memory-backed and was paused to simulate an outage. Redis recovery included a worker restart.
+
+The external Python 3.13 environment passed pip check, Ruff lint and format (48 files), mypy (32 source files), and scripts/test.ps1 stages with loopback access and process-only execution policy. 72 backend tests passed at 88.83%, frontend lint completed with diagnostics, one component test, production build and three Chromium journeys passed including a downloaded PDF after reopening. PowerShell output filters returned nonzero on stderr diagnostics despite success summaries. Native exit codes were not separately captured. Sandbox pytest stalled and was stopped. Tests included pre-existing frontend edits that remain uncommitted.
+
+Next review the outstanding matrix rows, particularly cross-store deletion consistency, a durable provider restore, concurrent operation and a clean checkout of the intended UI changes. No dependency changes, release tag or push. Retain the external interpreter and original ignored environment.
+
+## Historical baseline at 57704bc
 
 Roadmap step 6, local infrastructure integration complete. Branch main, resumed from 1a9d6a2. Use git log -1 --oneline for the latest checkpoint. The development pause is lifted. The older notes below are historical. Use the external Python interpreter at $HOME/.venvs/ml-data-doctor/Scripts/python.exe. Preserve the original .venv. Dependency and environment changes require explicit approval.
 
@@ -32,20 +40,3 @@ Paused by owner during phase 15 browser integration and phase 18 dependency revi
 - Docker unavailable. Only SQLite, local files and in-process jobs exercised. PostgreSQL via pg8000, S3 adapter, Redis/RQ, Grafana, live Ollama and hosted behavior unverified. Windows blocked compiled psycopg and Arrow 27. Do not change security settings.
 - UI workflow is broader but still needs accessibility and failure-state review. Check active vs draft readiness, stale results, schema coercion at inference, grouped and time leakage, cross-dataset retention and cancellation. Local timeouts are cooperative. No completed production resource or concurrency validation.
 - Remaining phases include configuration for Compose, worker and dashboards, performance benchmarks, CI, scripts, dependency locking, updated guides and learning chapters, release review, scorecard, report, handoff and publication. Current README and original spec describe earlier behavior. Local mode uses .doctor/ for saved data. Never commit it.
-
-## Exact next steps
-1. Check git status -sb and git log -6 --oneline. Resolve the dependency status below before additional development. Run .\.venv\Scripts\python.exe -m pip check and .\.venv\Scripts\python.exe -m pip_audit --local. Reassess Pillow without suppressing warnings.
-2. Run .\.venv\Scripts\python.exe -m pytest -q --cov=ml_data_doctor --cov-report=term-missing with local loopback enabled. Run Ruff and mypy as above. In frontend run npm.cmd run lint, npm.cmd run unit, npm.cmd run build and npm.cmd test. Review any failures before continuing.
-3. Review version consistency, job/ownership lifecycle, validation and export edge cases. Then resume remaining operations, CI and documentation phases using the requirements matrix. Do not publish until verified and requested to resume.
-
-## Dependency checkpoint
-PyArrow 23.0.1 installed, pinned in requirements.txt and passed import and a two-row Parquet smoke test. psutil 7.2.2 installed locally for later measurements only. Pillow remained 13.0.0. Full audit and full test rerun after the upgrade still pending.
-
-
-DEP-02 | Verified locally. Resumed 4aca0db with 55 backend tests passing (89% statements), 3 browser and 1 component tests passing, build, Ruff and mypy successful. Replaced ReportLab with pypdf in exports.py. tests/test_reports.py passed separately. pip check, pip-audit and npm audit clean on installed environments. Universal lock installation pending CI.
-
-
-ENV-03 / PDF-12 / ML-07 | Verified on Windows. Original .venv preserved. External ~/.venvs/ml-data-doctor uses requirements-dev.lock, ignored VS Code interpreter setting and Playwright external test paths. 60 tests passed with 89% statement coverage, 1 component and 3 browser passes, production build passed. Synthetic API reports rendered independently (1 quality, 2 readiness, 4 drift, 13 evaluation pages). Corrected stream typing, mypy passed. Four tests reject derived features from excluded roles. Next verify service diagnostics and Compose.
-
-
-OPS-19 / CI-23 | In progress. Compose, worker, Grafana provisioning, smoke script and verify.yml added. YAML and dashboard JSON parsed, metrics gating tested. 61 backend tests passed (89%), Ruff, pip check and pip-audit passed. Docker CLI unavailable here. Service runtime, Linux migration and remote CI remain unverified.

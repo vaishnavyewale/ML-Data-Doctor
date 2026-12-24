@@ -39,6 +39,22 @@ For prediction choose classification or regression, confirm the outcome and rese
 
 ## Architecture and capabilities
 
+```mermaid
+flowchart LR
+  UI[React workspace] --> API[FastAPI]
+  API --> Engine[Profile, recommend, fit and validate]
+  API --> SQL[(SQLite or PostgreSQL)]
+  API --> Raw[(Local objects or S3)]
+  API --> Redis --> RQ[Worker]
+  RQ --> SQL
+  RQ --> Raw
+  RQ --> Engine
+  Prometheus --> API
+  Grafana --> Prometheus
+```
+
+The Python package lives in `src/ml_data_doctor`. Start with `api.py` for routes, `library.py` for reconstruction and `preprocessing/engine.py` for training and replay. The React workspace and browser tests live in `frontend`. See `tests` for synthetic cases, `migrations` for SQL revisions, `ops` for monitoring and `scripts` for operational checks.
+
 React + TypeScript + Tailwind + Vite → FastAPI → Pandas / NumPy / OpenPyXL → sklearn Pipeline → comparison and downloads. A local optional model explains aggregate findings. The checks include deterministic heuristics and optional anomaly estimators. Supervised experiments compare preprocessing strategies on paired training folds. Optional group and time boundaries support dependent observations. Use the readiness, contract and drift views to review risks before exporting.
 
 - Profile dimensions, schema, memory, summaries, missingness, top categories and histograms.
@@ -93,7 +109,7 @@ The [performance report](docs/PERFORMANCE.md) includes measured CPU timings thro
 - Set `$env:DOCTOR_TTL="1800"` or `$env:DOCTOR_MAX_BYTES="5242880"` before startup. See [.env.example](.env.example) for variable names. No automatic .env loading. To enable optional explanations, set DOCTOR_MODEL to an already installed model name on a trusted local-only Ollama server at 127.0.0.1 port 11434. Only questions and aggregate counts are sent. Do not include private values in questions.
 - See the [Compose guide](docs/DEPLOYMENT.md) for the separate PostgreSQL and RQ configuration. The isolated local stack passed migration, queue persistence, worker processing, monitoring and export checks. See the [restart test](docs/DEPLOYMENT.md#disposable-integration-check-on-windows).
 
-Next priorities include service integration, recovery drills, a labeled recommendation benchmark and broader browser testing.
+See the [recovery guide](docs/RECOVERY.md) and [release checklist](docs/REQUIREMENTS_MATRIX.md) before deploying. A labeled recommendation benchmark and broader browser testing remain open.
 
 ## Guides
 
