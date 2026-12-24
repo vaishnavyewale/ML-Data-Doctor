@@ -6,6 +6,9 @@ import { readFile, mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+const root =
+  process.argv[2] ?? fileURLToPath(new URL("./dist", import.meta.url));
 const shots = await mkdtemp(join(tmpdir(), "doctor-static-"));
 const browser = await chromium.launch();
 const errors = [];
@@ -28,7 +31,7 @@ const server = createServer(async (req, res) => {
     csv: "text/csv",
   }[path.split(".").at(-1)];
   try {
-    const data = await readFile(new URL("./dist" + path, import.meta.url));
+    const data = await readFile(join(root, path.slice(1)));
     res.writeHead(200, { "Content-Type": type }).end(data);
   } catch {
     res.writeHead(404).end();
@@ -56,7 +59,23 @@ try {
     await page.getByRole("button", { name: label }).click();
     await page.getByRole("heading", { name: label, exact: true }).waitFor();
     assert.equal(await page.locator("input[type=file]").count(), 0);
-    if (!i) await page.screenshot({ path: join(shots, "sample.png") });
+    if (!i) {
+      const rows = page.getByText("Rows", { exact: true });
+      assert.ok(
+        await rows.evaluate(
+          (el) =>
+            el.nextElementSibling.getBoundingClientRect().top >=
+            el.getBoundingClientRect().bottom,
+        ),
+      );
+      await page.screenshot({ path: join(shots, "sample.png") });
+      await page.setViewportSize({ width: 390, height: 844 });
+      assert.ok(
+        await page.evaluate(() => document.documentElement.scrollWidth <= 390),
+      );
+      await page.screenshot({ path: join(shots, "sample-mobile.png") });
+      await page.setViewportSize({ width: 1280, height: 800 });
+    }
     await page.getByRole("button", { name: "Explore columns" }).click();
     await page.getByPlaceholder("Find a column").waitFor();
     await page.getByRole("button", { name: "Review suggestions" }).click();
@@ -64,6 +83,7 @@ try {
     await page
       .getByRole("heading", { name: "Precomputed cleaning recipe" })
       .waitFor();
+    await page.getByRole("heading", { name: "Quality changes" }).waitFor();
     for (const text of ["Original CSV", "Cleaned CSV", "Cleaned quality PDF"]) {
       const download = page.waitForEvent("download");
       await page.getByRole("link", { name: text }).click();

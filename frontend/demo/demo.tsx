@@ -1,5 +1,6 @@
 import { createRoot } from "react-dom/client";
 import { useEffect, useState } from "react";
+import { Comparison } from "../Comparison";
 import { Metrics, Explore, Sample } from "../Profile";
 import { Overview } from "../Visuals";
 import type { Profile, Step } from "../client";
@@ -98,6 +99,7 @@ function Dashboard({ name }: { name: keyof typeof examples }) {
             )}
           </article>
           <Metrics p={after} base={before} />
+          <Comparison before={before} after={after} />
           <div className="grid lg:grid-cols-2 gap-3">
             <Sample p={before} title="Before" />
             <Sample p={after} title="After" />

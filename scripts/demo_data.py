@@ -1,5 +1,6 @@
 """Generate only the controlled public examples. No user input paths or saved sessions."""
 
+import argparse
 import json
 from pathlib import Path
 
@@ -38,4 +39,11 @@ def generate(directory: Path):
 
 
 if __name__ == "__main__":
-    generate(Path(__file__).resolve().parents[1] / "frontend/demo/dist/samples")
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "output",
+        type=Path,
+        nargs="?",
+        default=Path(__file__).resolve().parents[1] / "frontend/demo/dist",
+    )
+    generate(parser.parse_args().output / "samples")

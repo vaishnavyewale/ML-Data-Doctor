@@ -24,3 +24,23 @@ ol {
   list-style: decimal;
   padding-left: 24px;
 }
+
+.hero {
+  margin-bottom: 1.5rem;
+}
+article strong {
+  display: block;
+  line-height: 1.35;
+}
+header a {
+  font-size: 0.94rem;
+}
+@media (max-width: 520px) {
+  header .wrap {
+    flex-wrap: wrap;
+    gap: 10px;
+  }
+  .hero h1 {
+    font-size: 1.9rem;
+  }
+}
