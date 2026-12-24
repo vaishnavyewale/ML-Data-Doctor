@@ -50,6 +50,54 @@ export function groupIssues(profile: Profile) {
   }
   return groups;
 }
+function primaryIssue(items: Issue[]) {
+  return (
+    items.find((i) => i.kind === "identifier") ??
+    items.find((i) => i.action) ??
+    items[0]
+  );
+}
+
+export function RemainingFindings({ profile }: { profile: Profile }) {
+  const groups = Array.from(groupIssues(profile).values()).flatMap((rows) =>
+    Array.from(rows.values()),
+  );
+  return (
+    <article>
+      <h2>Remaining findings · {groups.length}</h2>
+      {groups.length === 0 && (
+        <p>No further issues detected by these checks.</p>
+      )}
+      {groups.map((ids) => {
+        const items = ids.map((index) => profile.issues[index]);
+        const main = primaryIssue(items);
+        return (
+          <div key={main.id}>
+            <p>
+              <b>
+                {main.column ?? "Dataset"} / {main.kind}
+              </b>{" "}
+              · {main.reason} {main.cost}
+            </p>
+            {items.length > 1 && (
+              <details>
+                <summary>Related evidence ({items.length - 1})</summary>
+                {items
+                  .filter((item) => item !== main)
+                  .map((item) => (
+                    <p key={item.id}>
+                      <b>{item.kind}</b> · {item.reason} {item.cost}
+                    </p>
+                  ))}
+              </details>
+            )}
+          </div>
+        );
+      })}
+    </article>
+  );
+}
+
 type Props = {
   profile: Profile;
   steps: Step[];
@@ -91,10 +139,7 @@ export function Review({
           </h3>
           {Array.from(rows, ([key, ids]) => {
             const all = ids.map((id) => profile.issues[id]);
-            const i =
-              all.find((x) => x.kind === "identifier") ??
-              all.find((x) => x.action) ??
-              all[0];
+            const i = primaryIssue(all);
             const col = profile.columns.find((c) => c.name === i.column);
             const active = selected(i),
               hidden = dismissed.includes(ids[0]);

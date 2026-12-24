@@ -12,7 +12,7 @@ import { Metrics, Sample, Explore } from "./Profile";
 import "./style.css";
 import { Changes, available, Impact } from "./Preparation";
 import { Comparison } from "./Comparison";
-import { Review, groupIssues } from "./Review";
+import { Review, groupIssues, RemainingFindings } from "./Review";
 import { Help } from "./Help";
 import { Overview } from "./Visuals";
 const Relationships = lazy(() =>
@@ -1176,13 +1176,13 @@ function App() {
                       </p>
                       <p>
                         {after.affected} affected rows · {after.removed} removed
-                        · {after.readiness.status}
+                        · ML readiness: {after.readiness.status}
                       </p>
                       {needsReview && (
                         <p className="warning">
                           Review changes before applying. Row removal,
                           conversion and grouping can lose information. Remove
-                          unwanted steps in Prepare. The original stays
+                          unwanted steps in Processing Plan. The original stays
                           available.
                         </p>
                       )}
@@ -1204,17 +1204,7 @@ function App() {
                         <Sample p={p} title="Before" />
                         <Sample p={after} title="After" />
                       </div>
-                      <article>
-                        <h2>Remaining findings · {after.issues.length}</h2>
-                        {after.issues.map((i) => (
-                          <p key={i.id}>
-                            <b>
-                              {i.column} {i.kind} ({i.count})
-                            </b>{" "}
-                            · {i.reason} {i.cost}
-                          </p>
-                        ))}
-                      </article>
+                      <RemainingFindings profile={after} />
                       {preview.ticket && (
                         <button
                           type="button"

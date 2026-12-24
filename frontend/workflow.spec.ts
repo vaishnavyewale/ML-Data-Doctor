@@ -116,6 +116,9 @@ test("protected keys, clip review and training charts", async ({
   await expect(
     page.getByRole("cell", { name: "950000", exact: true }),
   ).toBeVisible();
+  await expect(
+    page.getByRole("heading", { name: "Remaining findings · 1" }),
+  ).toBeVisible();
   await page.screenshot({
     path: info.outputPath("impact.png"),
     fullPage: true,
