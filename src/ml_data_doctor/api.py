@@ -319,9 +319,17 @@ def eligibility(
             raise ValueError("Review source rows only during setup, before splitting.")
         missing = ws.source[column].isna()
         known = ws.source.loc[~missing]
+        # A proposed target may be missing on reserved rows of the active split.
+        visible = ws.source.loc[missing]
+        if ws.cfg and ws.cfg.target and ws.cfg.target != column:
+            visible = visible.loc[visible.index.isin(ws.parts[0].index)]
+        view = visible.iloc[page * 20 : page * 20 + 20]
         return dict(
+            columns=list(view),
+            sample=view.astype(object).where(view.notna(), None).values.tolist(),
             missing=int(missing.sum()),
-            indices=ws.source.index[missing][page * 20 : page * 20 + 20].tolist(),
+            indices=view.index.tolist(),
+            visible=len(visible),
             duplicates=int(known.duplicated().sum()),
             labelled=len(known),
         )
@@ -451,7 +459,11 @@ def rows(
                 if len(text) > 100 or "_" in text:
                     raise ValueError()
                 value = Decimal(text.strip())
-                if not value.is_finite() or abs(value.adjusted()) > 308:
+                if (
+                    not value.is_finite()
+                    or abs(value.adjusted()) > 308
+                    or abs(float(value)) == float("inf")
+                ):
                     raise ValueError()
                 return value
 
@@ -473,14 +485,12 @@ def rows(
             if pd.api.types.is_float_dtype(values):
                 lo, hi = float(lo), float(hi)
 
+            integer = pd.api.types.is_integer_dtype(values)
+
             def matches(value):
                 if pd.isna(value):
                     return False
-                v = (
-                    int(value)
-                    if pd.api.types.is_integer_dtype(values)
-                    else float(value)
-                )
+                v = int(value) if integer else float(value)
                 if condition == "greater":
                     return v > lo
                 if condition == "less":
@@ -789,7 +799,14 @@ def final(selection: Selection, ws: Workspace = Depends(workspace)):
             selection.strategy,
         )
         final_event = save_run(
-            ws, "final", dict(result, comparison=selection.run, repeated=ws.tested)
+            ws,
+            "final",
+            dict(
+                result,
+                comparison=selection.run,
+                repeated=ws.tested,
+                settings=event["settings"],
+            ),
         )
         ws.tested = True
         return final_event

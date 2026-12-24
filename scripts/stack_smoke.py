@@ -105,6 +105,38 @@ def verify(key, auth, restart):
     assert b"doctor_worker_available 1.0" in call("/metrics", binary=True)
 
 
+def verify_supervised():
+    data = "x,city,y\n" + "".join(
+        f"{i},{'AA' if i % 4 < 2 else 'BB'},{i % 2}\n" for i in range(80)
+    )
+    upload = call("/api/upload?extension=.csv&name=paired", data.encode())
+    auth = {"Authorization": "Bearer " + upload["token"]}
+    try:
+        cfg = dict(
+            task="classification", target="y", holdout=0.2, availability_confirmed=True
+        )
+        report = call("/api/analyze", cfg, headers=auth)
+        assert report["rows"] == 64 and report["heldOut"] == 16
+        steps = [dict(action="scale", column="x"), dict(action="onehot", column="city")]
+        preview = call("/api/preview", {"steps": steps}, headers=auth)
+        call("/api/apply", {}, headers={**auth, "X-Preview": preview["ticket"]})
+        options = dict(models=["linear", "tree"], folds=3, metric="f1")
+        job = call("/api/evaluate?background=true", options, headers=auth)["job"]
+        assert len(job_result(job)["assignments"]) == 3
+        cv = call("/api/collect/" + job, {}, headers=auth)
+        assert [r["model"] for r in cv["results"]] == ["linear", "tree", "dummy"]
+        assert call("/api/collect/" + job, {}, headers=auth)["run"] == cv["run"]
+        final = call(
+            "/api/final",
+            dict(run=cv["run"], model="linear", strategy="selected"),
+            headers=auth,
+        )
+        assert final["testing"] == 16 and len(final["matrix"]) == 2
+        assert len(call("/api/experiments", headers=auth)["runs"]) == 2
+    finally:
+        call("/api/library/" + upload["id"], method="DELETE")
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument(
@@ -137,9 +169,10 @@ def main():
         verify(key, {"Authorization": "Bearer " + upload["token"]}, args.restart)
     finally:
         call("/api/library/" + key, method="DELETE")
+    verify_supervised()
     assert not call("/api/library")
     print(
-        "Passed synthetic upload, profile, preview, apply, worker jobs, reopen, CSV/PDF and deletion."
+        "Passed synthetic upload, profile, preview, apply, worker jobs, paired CV, reserved evaluation, reopen, CSV/PDF and deletion."
     )
 
 

@@ -444,7 +444,7 @@ def test_typed_filter_sort_and_pages(client):
     assert rows("-2.50")["sampleIds"] == [2]
     assert rows("", condition="missing")["sampleIds"] == [3]
     assert rows("-3", condition="between", upper="-2.49")["rows"] == 1
-    for query in ("bad", "NaN", "Inf", ""):
+    for query in ("bad", "NaN", "Inf", "9e308", ""):
         assert (
             client.get(
                 "/api/rows", params={"q": query, "column": "age", "condition": "equals"}
@@ -484,6 +484,9 @@ def test_paired_history_and_explicit_test(client):
         client.post("/api/final", json={**pick, "model": "forest"}).status_code == 422
     )
     final = client.post("/api/final", json=pick).raise_for_status().json()
+    assert (
+        final["settings"]["task"] == "classification" and "accuracy" in final["metrics"]
+    )
     assert final["testing"] == 16 and not final["repeated"]
     assert client.post("/api/final", json=pick).status_code == 409
     assert client.post("/api/final", json={**pick, "acknowledge": True}).json()[
@@ -506,9 +509,10 @@ def test_missing_target_and_worker_version(client, monkeypatch):
     signup(client)
     data = DATA.replace(b"0,AA,0", b"0,AA,", 1) + b"1,AA,1\n"
     key = create(client, data)
-    assert client.get("/api/eligibility?column=y").json() == dict(
-        missing=1, indices=[0], duplicates=1, labelled=80
-    )
+    info = client.get("/api/eligibility?column=y").json()
+    assert info.pop("columns") == ["x", "city", "y"]
+    assert info.pop("sample") == [["0", "AA", None]]
+    assert info == dict(missing=1, visible=1, indices=[0], duplicates=1, labelled=80)
     assert client.post("/api/analyze", json=CFG).status_code == 422
     settings = dict(CFG, exclude_missing_target=True, deduplicate_before_split=True)
     report = client.post("/api/analyze", json=settings).raise_for_status().json()
@@ -608,4 +612,16 @@ def test_validation_evidence_pages_and_disabled_rules(client):
     assert (
         client.post("/api/contract", json=dict(text=json.dumps(rule))).status_code
         == 422
+    )
+
+
+def test_setup_keeps_reserved_records_out_of_alternative_target_sample(client):
+    create(
+        client, b"x,other,y\n" + b"".join(f"{i},,{i % 2}\n".encode() for i in range(80))
+    )
+    client.post("/api/analyze", json=CFG).raise_for_status()
+    info = client.get("/api/eligibility?column=other").raise_for_status().json()
+    assert info["missing"] == 80 and info["visible"] == 64
+    assert set(info["indices"]) <= set(
+        client.get("/api/rows?size=100").json()["sampleIds"]
     )
