@@ -414,3 +414,129 @@ def test_supervised_fork_never_uses_processed_input(client):
         client.post("/api/library/" + key + "/open", json={}).raise_for_status().json()
     )
     assert original["head"] == 1 and original["settings"]["task"] == "explore"
+
+
+def test_typed_filter_sort_and_pages(client):
+    create(
+        client,
+        b"employee_id,age\n00025,25\n00002,25.0\n00003,-2.5\n00004,\n00005,25\n00006,25\n",
+    )
+    client.post("/api/analyze", json={}).raise_for_status()
+
+    def rows(q, column="age", condition="equals", **kwargs):
+        return (
+            client.get(
+                "/api/rows",
+                params=dict(q=q, column=column, condition=condition, **kwargs),
+            )
+            .raise_for_status()
+            .json()
+        )
+
+    assert rows("25") == rows("25.0")
+    assert rows("25")["rows"] == 4
+    assert rows("25", sort="employee_id", page=1, size=2, descending=True)[
+        "sampleIds"
+    ] == [4, 1]
+    assert rows("25", "employee_id")["rows"] == 0
+    assert rows("00025", "employee_id")["sampleIds"] == [0]
+    assert rows("00025", condition="contains")["rows"] == 0
+    assert rows("-2.50")["sampleIds"] == [2]
+    assert rows("", condition="missing")["sampleIds"] == [3]
+    assert rows("-3", condition="between", upper="-2.49")["rows"] == 1
+    for query in ("bad", "NaN", "Inf", ""):
+        assert (
+            client.get(
+                "/api/rows", params={"q": query, "column": "age", "condition": "equals"}
+            ).status_code
+            == 422
+        )
+
+
+def test_paired_history_and_explicit_test(client):
+    signup(client)
+    key = create(client)
+    client.post("/api/analyze", json={}).raise_for_status()
+    apply(client, {"steps": []})
+    cfg = {**CFG, "availability_confirmed": True}
+    client.post("/api/change-analysis", json=cfg).raise_for_status()
+    apply(client)
+    options = dict(models=["linear", "tree"], folds=3, metric="f1")
+    result = client.post("/api/evaluate", json=options).raise_for_status().json()
+    assert result["version"] == 2 and len(result["assignments"]) == 3
+    assert [r["model"] for r in result["results"]] == ["linear", "tree", "dummy"]
+    for row in result["results"]:
+        assert row["strategy"] == "selected"
+        assert sum(f["validation"] for f in row["folds"]) == 64
+        assert row["folds"][0]["preparation"]["encoded"] == ["city"]
+        assert row["folds"][0]["preparation"]["excluded"] == ["y"]
+        assert row["folds"][0]["preparation"]["steps"] == [
+            {"action": "scale", "column": "x", "value": None}
+        ]
+        assert "matrix" in row["folds"][0]
+    second = client.post("/api/evaluate", json=options).raise_for_status().json()
+    assert (
+        second["assignments"] == result["assignments"]
+        and second["run"] != result["run"]
+    )
+    pick = dict(run=result["run"], model="tree", strategy="selected")
+    assert (
+        client.post("/api/final", json={**pick, "model": "forest"}).status_code == 422
+    )
+    final = client.post("/api/final", json=pick).raise_for_status().json()
+    assert final["testing"] == 16 and not final["repeated"]
+    assert client.post("/api/final", json=pick).status_code == 409
+    assert client.post("/api/final", json={**pick, "acknowledge": True}).json()[
+        "repeated"
+    ]
+    original = client.post("/api/restore/1", json={}).raise_for_status().json()
+    assert original["settings"]["task"] == "explore" and original["after"]["rows"] == 80
+    assert client.post("/api/final", json=pick).status_code == 409
+    reopened = (
+        client.post(f"/api/library/{key}/open", json={}).raise_for_status().json()
+    )
+    client.headers["Authorization"] = "Bearer " + reopened["token"]
+    records = client.get("/api/experiments").raise_for_status().json()
+    assert records["tested"] and len(records["runs"]) == 4
+    assert client.post("/api/restore/2", json={}).json()["before"]["heldOut"] == 16
+    assert client.post("/api/final", json=pick).status_code == 409
+
+
+def test_missing_target_and_worker_version(client, monkeypatch):
+    signup(client)
+    data = DATA.replace(b"0,AA,0", b"0,AA,", 1) + b"1,AA,1\n"
+    key = create(client, data)
+    assert client.get("/api/eligibility?column=y").json() == dict(
+        missing=1, indices=[0], duplicates=1, labelled=80
+    )
+    assert client.post("/api/analyze", json=CFG).status_code == 422
+    settings = dict(CFG, exclude_missing_target=True, deduplicate_before_split=True)
+    report = client.post("/api/analyze", json=settings).raise_for_status().json()
+    assert report["rows"] + report["heldOut"] == 79
+    assert report["readiness"]["categories"]["leakage"] is None
+    assert storage.get(key) == data
+    plan = {"steps": [{"action": "onehot", "column": "city"}]}
+    apply(client, plan)
+    monkeypatch.setattr(jobs.pool, "submit", lambda *args: None)
+    payload = dict(version=1, settings=settings, plan=plan)
+    profile = client.post(
+        f"/api/jobs/{key}", json=dict(payload, kind="profile")
+    ).json()["id"]
+    cv = client.post(
+        f"/api/jobs/{key}",
+        json=dict(
+            payload,
+            kind="evaluation",
+            experiment=dict(models=["tree", "linear"], folds=2),
+        ),
+    ).json()["id"]
+    apply(client, PLAN)
+    jobs.perform(profile)
+    result = client.get("/api/job/" + profile).json()["result"]
+    assert "city" not in [c["name"] for c in result["columns"]]
+    jobs.perform(cv)
+    assert client.post("/api/collect/" + cv, json={}).status_code == 409
+    client.post("/api/restore/1", json={}).raise_for_status()
+    event = client.post("/api/collect/" + cv, json={}).raise_for_status().json()
+    assert event["options"]["folds"] == 2 and len(event["results"]) == 3
+    assert client.post("/api/collect/" + cv, json={}).json()["run"] == event["run"]

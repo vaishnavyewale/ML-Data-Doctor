@@ -1,5 +1,6 @@
-"""CPU-only paired training folds. This module accepts no final test partition."""
+"""Paired training-only comparisons and a separate, explicit test evaluation."""
 
+from hashlib import sha256
 from time import perf_counter
 from typing import Literal
 
@@ -11,7 +12,7 @@ from sklearn.compose import ColumnTransformer
 from sklearn.dummy import DummyClassifier, DummyRegressor
 from sklearn.ensemble import RandomForestClassifier, RandomForestRegressor
 from sklearn.impute import SimpleImputer
-from sklearn.linear_model import LinearRegression, LogisticRegression
+from sklearn.linear_model import LinearRegression, LogisticRegression, Ridge
 from sklearn.model_selection import GroupKFold, KFold, StratifiedKFold, TimeSeriesSplit
 from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import OneHotEncoder, StandardScaler
@@ -24,14 +25,32 @@ from .profiler.upload import infer
 from .roles import excluded as excluded_roles
 from .roles import identifiers
 
+Algorithm = Literal["linear", "tree", "forest", "ridge", "dummy"]
+Strategy = Literal["minimal", "selected", "recommended"]
 
-class Experiment(BaseModel):
-    model: Literal["linear", "tree", "forest", "dummy"] = "linear"
+
+class Experiment(BaseModel, extra="forbid"):
+    model: Algorithm = "linear"
+    models: list[Algorithm] = Field(default_factory=list, max_length=4)
+    metric: (
+        Literal[
+            "mae", "rmse", "r2", "accuracy", "balanced", "precision", "recall", "f1"
+        ]
+        | None
+    ) = None
+    strategy: Strategy = "selected"
+    compare: bool = False
     folds: int = Field(default=3, ge=2, le=5)
     seconds: int = Field(default=min(30, MAX_SECONDS), ge=1, le=MAX_SECONDS)
 
 
 def estimator(kind, cls, seed):
+    if kind == "ridge":
+        if cls:
+            raise ValueError(
+                "Ridge regression requires a numeric regression objective."
+            )
+        return Ridge(solver="lsqr")
     if kind == "dummy":
         return DummyClassifier(strategy="prior") if cls else DummyRegressor()
     if kind == "linear":
@@ -65,8 +84,16 @@ def partitions(df, cfg, n):
         return list(GroupKFold(n_splits=n).split(df, y, df[cfg.group]))
     if cfg.task == "classification" and y.value_counts().min() < n:
         raise ValueError("Fewer class examples than folds.")
-    method = StratifiedKFold if cfg.task == "classification" else KFold
-    return list(method(n, shuffle=True, random_state=cfg.seed).split(df, y))
+    method = (
+        StratifiedKFold
+        if cfg.task == "classification" and cfg.stratify and cfg.shuffle
+        else KFold
+    )
+    return list(
+        method(
+            n, shuffle=cfg.shuffle, random_state=cfg.seed if cfg.shuffle else None
+        ).split(df, y)
+    )
 
 
 def scores(y, p, model, x, cls):
@@ -106,7 +133,7 @@ def scores(y, p, model, x, cls):
     )
 
 
-def candidate(a, b, cfg, mode, plan):
+def candidate(a, b, cfg, mode, plan, audit=None):
     excluded = excluded_roles(a, cfg)
     if mode == "selected":
         if any(
@@ -122,6 +149,14 @@ def candidate(a, b, cfg, mode, plan):
         raise ValueError("No features remain for evaluation.")
     nums = list(x.select_dtypes("number"))
     cats = [c for c in x if c not in nums]
+    if audit is not None:
+        audit.update(
+            numeric=nums,
+            encoded=cats,
+            excluded=[c for c in a if c in excluded],
+            filled=[c for c in x if x[c].isna().any()],
+            steps=plan.model_dump()["steps"] if mode == "selected" else [],
+        )
     numeric = make_pipeline(
         SimpleImputer(
             strategy="median" if mode == "recommended" else "mean",
@@ -146,6 +181,36 @@ def candidate(a, b, cfg, mode, plan):
     )
 
 
+def summary(folds):
+    result = {}
+    for key in folds[0]["metrics"]:
+        values = [f["metrics"][key] for f in folds if f["metrics"][key] is not None]
+        result[key] = (
+            dict(mean=float(np.mean(values)), sd=float(np.std(values)), n=len(values))
+            if values
+            else None
+        )
+    return result
+
+
+def check_partitions(a, b, cfg):
+    if cfg.task == "classification" and (
+        a[cfg.target].nunique() < 2 or not set(b[cfg.target]) <= set(a[cfg.target])
+    ):
+        raise ValueError(
+            "Training fold lacks outcome classes. Use fewer folds or collect more labelled examples."
+        )
+    usable = [c for c in a if c not in excluded_roles(a, cfg)]
+    if usable:
+        # Align numeric dtypes so an integer and its decimal equivalent hash alike.
+        combined = pd.concat([a[usable], b[usable]])
+        hashes = pd.util.hash_pandas_object(combined, index=False)
+        if hashes.iloc[: len(a)].isin(hashes.iloc[len(a) :]).any():
+            raise ValueError(
+                "Review duplicated inputs across validation folds. Split related records by group."
+            )
+
+
 def evaluate(
     raw: pd.DataFrame,
     cfg: Settings,
@@ -153,6 +218,7 @@ def evaluate(
     options: Experiment,
     check=lambda: None,
 ):
+    """Use the same train and validation indices for every comparison cell."""
     if not cfg.target or len(raw) < 6 or len(raw) > 20000 or raw.size > 200000:
         raise ValueError(
             "Use a supervised training set with 6 to 20,000 rows and up to 200,000 cells."
@@ -160,74 +226,155 @@ def evaluate(
     cls = cfg.task == "classification"
     if cls and raw[cfg.target].nunique() > 30:
         raise ValueError("At most 30 classes.")
+    metric = options.metric or ("f1" if cls else "mae")
+    if cls != (metric in {"accuracy", "f1", "balanced", "precision", "recall"}):
+        raise ValueError("Choose a comparison metric for this objective.")
+    models = (
+        list(dict.fromkeys([*options.models, "dummy"]))
+        if options.models
+        else [options.model]
+    )
+    modes = (
+        ["minimal", "selected", "recommended"]
+        if options.compare or not options.models
+        else [options.strategy]
+    )
     start = perf_counter()
-    splits = partitions(raw, cfg, options.folds)
-    results: list[dict] = []
+
+    def budget():
+        check()
+        if perf_counter() - start > options.seconds:
+            raise ValueError(
+                "Experiment time budget exceeded. Compare fewer models or folds."
+            )
+
+    try:
+        splits = partitions(raw, cfg, options.folds)
+    except ValueError as exc:
+        raise ValueError(
+            "Fewer class examples than folds or too few distinct groups or dates. Reduce folds or review split settings."
+        ) from exc
+    cells: dict[tuple[Algorithm, str], list[dict]] = {
+        (m, s): [] for m in models for s in modes
+    }
+    signatures = []
     with threadpool_limits(limits=1):
-        for mode in ["minimal", "selected", "recommended"]:
-            folds = []
-            for i, (tr, va) in enumerate(splits):
-                check()
-                if perf_counter() - start > options.seconds:
-                    raise ValueError("Experiment time budget exceeded.")
-                a, b = infer(
-                    raw.iloc[tr],
-                    raw.iloc[va],
-                    (*cfg.text, *identifiers(raw.iloc[tr], cfg)),
-                )
-                if cls and (
-                    a[cfg.target].nunique() < 2
-                    or not set(b[cfg.target]) <= set(a[cfg.target])
-                ):
-                    raise ValueError("Training fold lacks outcome classes.")
-                if mode == "minimal":
-                    usable = [c for c in a if c not in excluded_roles(a, cfg)]
-                    if (
-                        usable
-                        and pd.util.hash_pandas_object(a[usable], index=False)
-                        .isin(pd.util.hash_pandas_object(b[usable], index=False))
-                        .any()
-                    ):
-                        raise ValueError(
-                            "Review duplicated inputs across validation folds. Split related records by group."
-                        )
+        for i, (tr, va) in enumerate(splits):
+            budget()
+            keys = identifiers(raw.iloc[tr], cfg)
+            a, b = infer(
+                raw.iloc[tr],
+                raw.iloc[va],
+                (*cfg.text, *keys, *([cfg.group] if cfg.group else [])),
+            )
+            check_partitions(a, b, cfg)
+            signatures.append(
+                sha256(repr((a.index.tolist(), b.index.tolist())).encode()).hexdigest()
+            )
+            for mode in modes:
                 t = perf_counter()
-                x, z, y, test = candidate(a, b, cfg, mode, plan)
+                audit: dict = {}
+                x, z, y, test = candidate(a, b, cfg, mode, plan, audit)
                 mid = perf_counter()
-                model = estimator(options.model, cls, cfg.seed).fit(x, y)
-                stop = perf_counter()
-                values, extra = scores(test, model.predict(z), model, z, cls)
-                folds.append(
-                    dict(
-                        fold=i + 1,
-                        train=len(y),
-                        validation=len(test),
-                        features=x.shape[1],
-                        preprocessSeconds=mid - t,
-                        fitSeconds=stop - mid,
-                        metrics=values,
-                        **extra,
+                for name in models:
+                    budget()
+                    fit = perf_counter()
+                    model = estimator(name, cls, cfg.seed).fit(x, y)
+                    stop = perf_counter()
+                    values, extra = scores(test, model.predict(z), model, z, cls)
+                    if not all(v is None or np.isfinite(v) for v in values.values()):
+                        raise ValueError(
+                            "Nonfinite metric. Review numeric ranges and scaling."
+                        )
+                    cells[name, mode].append(
+                        dict(
+                            fold=i + 1,
+                            train=len(y),
+                            validation=len(test),
+                            features=x.shape[1],
+                            preprocessSeconds=mid - t,
+                            fitSeconds=stop - fit,
+                            metrics=values,
+                            preparation=audit,
+                            **extra,
+                        )
                     )
-                )
-            summary = {}
-            for key in folds[0]["metrics"]:
-                vals = [
-                    f["metrics"][key] for f in folds if f["metrics"][key] is not None
-                ]
-                summary[key] = (
-                    dict(mean=float(np.mean(vals)), sd=float(np.std(vals)), n=len(vals))
-                    if vals
-                    else None
-                )
-            results.append(dict(strategy=mode, folds=folds, summary=summary))
-    for result in results:
+        budget()
+    results: list[dict] = []
+    for (name, mode), folds in cells.items():
+        result = dict(model=name, strategy=mode, folds=folds, summary=summary(folds))
+        base = next((r for r in results if r["model"] == name), result)
         for key, item in result["summary"].items():
-            base = results[0]["summary"][key]
-            if item and base:
-                item["delta"] = item["mean"] - base["mean"]
+            other = base["summary"][key]
+            if item and other:
+                item["delta"] = item["mean"] - other["mean"]
+        results.append(result)
+    ranked = [
+        r
+        for r in results
+        if r["strategy"] == options.strategy
+        and r["summary"][metric]
+        and r["summary"][metric]["n"] == options.folds
+    ]
+    ranked.sort(
+        key=lambda r: r["summary"][metric]["mean"],
+        reverse=metric not in ("mae", "rmse"),
+    )
+    winner = ranked[0]["model"] if ranked else None
+    reason = "This metric was undefined on some folds. Choose another metric."
+    recommendation = None
+    if len(ranked) > 1:
+        first, second = ranked[:2]
+        gaps = np.array(
+            [
+                a["metrics"][metric] - b["metrics"][metric]
+                for a, b in zip(first["folds"], second["folds"])
+            ]
+        )
+        if winner == "dummy":
+            reason = "The simple predictive baseline was at least as good. Revisit features and sample size."
+        elif abs(float(gaps.mean())) <= max(1e-9, float(gaps.std())):
+            reason = "No clear winner. The mean gap is no larger than the variation in paired fold differences or is negligible."
+        else:
+            recommendation = winner
+            reason = "Best average on the chosen metric. The gap exceeds one standard deviation of paired differences. This heuristic does not establish statistical significance."
+    elif ranked:
+        reason = "Only one model has complete scores. No comparative recommendation."
     return dict(
         results=results,
-        model=options.model,
+        model=models[0],
+        options=options.model_dump(mode="json"),
+        metric=metric,
+        best=winner,
+        recommended=recommendation,
+        reason=reason,
+        assignments=signatures,
         seconds=perf_counter() - start,
-        note="Paired training folds only. Mean fill and capped one-hot baseline. Selected steps precede baseline completion. Recommended comparator uses median and standardization. Exploratory comparisons cannot establish causation.",
+        note="Paired training folds only. The reserved test set did not enter comparison.",
     )
+
+
+def final_score(train, test, cfg, plan, name, strategy):
+    """Called only on explicit selection after cross-validation."""
+    check_partitions(train, test, cfg)
+    with threadpool_limits(limits=1):
+        audit = {}
+        x, z, y, truth = candidate(train, test, cfg, strategy, plan, audit)
+        model = estimator(name, cfg.task == "classification", cfg.seed).fit(x, y)
+        values, extra = scores(
+            truth, model.predict(z), model, z, cfg.task == "classification"
+        )
+        if not all(v is None or np.isfinite(v) for v in values.values()):
+            raise ValueError(
+                "Nonfinite test metric. Review numeric ranges and scaling."
+            )
+        return dict(
+            model=name,
+            strategy=strategy,
+            train=len(y),
+            testing=len(truth),
+            features=x.shape[1],
+            metrics=values,
+            preparation=audit,
+            **extra,
+        )

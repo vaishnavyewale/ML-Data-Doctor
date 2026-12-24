@@ -24,6 +24,8 @@ def leakage(train, test, cfg):
         if c == cfg.target:
             continue
         x = train[c]
+        if c in cfg.unavailable and test is not None:
+            continue
         if c in cfg.unavailable:
             add(c, "confirmed", "Declared unavailable at prediction time.")
         elif x.eq(y).fillna(False).all():
@@ -118,8 +120,13 @@ def assess_readiness(report, train, test, cfg):
             if item["action"]
             else "Manual investigation",
         )
-    features = [c for c in report["columns"] if c["name"] != cfg.target]
-    bad = [c for c in features if c["unique"] < 2 or not c["numeric"]]
+    features = [c for c in report["columns"] if c["role"] == "feature"]
+    bad = [c for c in features if c["unique"] < 2]
+    encoded = [c["name"] for c in features if not c["numeric"] and c["unique"] >= 2]
+    # Retain the conservative unpartitioned diagnostic for incomplete supervised drafts.
+    if cfg.target and test is None:
+        features = [c for c in report["columns"] if c["name"] != cfg.target]
+        bad = [c for c in features if c["unique"] < 2 or not c["numeric"]]
     labels = train[cfg.target].value_counts() if cfg.target else None
     if cfg.target and (
         not any(c.get("role") == "feature" for c in features) or len(labels) < 2
@@ -140,6 +147,7 @@ def assess_readiness(report, train, test, cfg):
         ),
         leakage=None
         if not cfg.target
+        or (test is not None and any(r["status"] == "unknown" for r in risks))
         else max(0, 100 - 25 * sum(r["status"] != "unknown" for r in risks)),
         target=None
         if labels is None
@@ -165,7 +173,7 @@ def assess_readiness(report, train, test, cfg):
         else "Insufficient information"
         if not cfg.target
         else "Requires preprocessing"
-        if bad or report["missing"]
+        if bad or encoded or report["missing"]
         else "Requires review"
         if issues or score < 90 or risks
         else "Ready for baseline experimentation"
@@ -174,6 +182,10 @@ def assess_readiness(report, train, test, cfg):
         status=status,
         score=round(score, 2) if cfg.target else None,
         heuristic=True,
+        unusable=[c["name"] for c in bad],
+        needsEncoding=encoded,
+        usableCount=len(features) - len(bad),
+        featureCount=len(features),
         categories=categories,
         weights=weights,
         deductions={k: 100 - v for k, v in categories.items() if v is not None},

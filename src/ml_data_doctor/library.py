@@ -62,10 +62,21 @@ def load(owner, key):
     with db.transaction() as session:
         d = db.owned(session, owner, key)
         receipt = session.get(db.ObjectReceipt, key)
+        tested = (
+            session.scalar(
+                select(db.Record.id)
+                .where(db.Record.dataset == key, db.Record.kind == "final")
+                .limit(1)
+            )
+            is not None
+        )
         records = list(
             session.scalars(
                 select(db.Record)
-                .where(db.Record.dataset == key)
+                .where(
+                    db.Record.dataset == key,
+                    db.Record.kind.in_(["version", "head", "retired", "contract"]),
+                )
                 .order_by(db.Record.sequence)
             )
         )
@@ -73,19 +84,24 @@ def load(owner, key):
     frame = read_upload(raw, d.extension, Options(**d.options))
     ws = Workspace(frame, owner, key, d.options, d.revision)
     head = 0
+    ws.name = d.name
+    ws.tested = tested
+    settings = None
     for event in records:
         item = event.payload
         if event.kind == "version":
             ws.history.append(item)
             ws.next_version = max(ws.next_version, item["version"] + 1)
             head = item["version"]
+            settings = item["settings"]
         if event.kind == "head":
             head = item["version"]
+            settings = item.get("settings", settings)
         if event.kind == "retired":
             ws.history = [v for v in ws.history if v["version"] != item["version"]]
         if event.kind == "contract":
             ws.contract = item
-    if ws.history:
-        ws.configure(Settings(**ws.history[0]["settings"]))
+    if ws.history or settings:
+        ws.configure(Settings(**(settings or ws.history[0]["settings"])))
         ws.restore(head, persist=False)
     return ws, d.name

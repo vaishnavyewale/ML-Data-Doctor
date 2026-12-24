@@ -27,7 +27,7 @@ from .assistant import MODEL, Question, explain
 from .config import MAX_BYTES, MAX_SESSIONS, TTL
 from .contracts import load_contract, propose, validate
 from .drift import compare
-from .evaluation import Experiment
+from .evaluation import Algorithm, Experiment, Strategy, final_score
 from .exports import render
 from .preprocessing.engine import Plan, Settings
 from .profiler.upload import Options, read_upload
@@ -202,6 +202,7 @@ def attach(ws, name):
             raise HTTPException(429, "Close another workspace or wait for expiry.")
         token = secrets.token_urlsafe(32)
         sessions[token] = ws
+        ws.name = name
     return dict(
         token=token,
         id=ws.key,
@@ -307,6 +308,31 @@ def fresh_analysis(ws: Workspace = Depends(workspace)):
         return result
 
 
+@app.get("/api/eligibility")
+def eligibility(
+    column: str,
+    page: int = Query(0, ge=0, le=50000),
+    ws: Workspace = Depends(workspace),
+):
+    with ws.mutex:
+        if column not in ws.source:
+            raise ValueError("Review source rows only during setup, before splitting.")
+        missing = ws.source[column].isna()
+        known = ws.source.loc[~missing]
+        return dict(
+            missing=int(missing.sum()),
+            indices=ws.source.index[missing][page * 20 : page * 20 + 20].tolist(),
+            duplicates=int(known.duplicated().sum()),
+            labelled=len(known),
+        )
+
+
+@app.post("/api/change-analysis")
+def change_analysis(cfg: Settings, ws: Workspace = Depends(workspace)):
+    with ws.mutex:
+        return ws.change_analysis(cfg)
+
+
 @app.post("/api/analyze")
 def analyze(cfg: Settings, ws: Workspace = Depends(workspace)):
     with ws.mutex:
@@ -363,6 +389,7 @@ def rows(
     column: str = "",
     q: str = "",
     descending: bool = False,
+    sort: str = "",
     condition: str = Query(
         "contains",
         pattern="^(contains|equals|starts|greater|less|between|missing|present)$",
@@ -378,29 +405,56 @@ def rows(
         values = frame[column]
         if condition in ("missing", "present"):
             frame = frame[values.isna() if condition == "missing" else values.notna()]
-        elif condition in ("greater", "less", "between"):
-            import math
+        elif condition in ("greater", "less", "between") or (
+            condition == "equals"
+            and pd.api.types.is_numeric_dtype(values)
+            and not pd.api.types.is_bool_dtype(values)
+        ):
+            from decimal import Decimal, InvalidOperation
+
+            def number(text):
+                if len(text) > 100 or "_" in text:
+                    raise ValueError()
+                value = Decimal(text.strip())
+                if not value.is_finite() or abs(value.adjusted()) > 308:
+                    raise ValueError()
+                return value
 
             try:
-                lo = float(q)
-                hi = float(upper) if condition == "between" else lo
+                lo = number(q)
+                hi = number(upper) if condition == "between" else lo
                 if (
-                    not all(map(math.isfinite, (lo, hi)))
-                    or lo > hi
+                    lo > hi
                     or not pd.api.types.is_numeric_dtype(values)
+                    or pd.api.types.is_bool_dtype(values)
                 ):
                     raise ValueError()
-            except ValueError as exc:
+            except (ValueError, InvalidOperation) as exc:
                 raise ValueError(
-                    "Use a numeric column and finite, ordered bounds."
+                    "Use a numeric column and finite numbers. For Between, put the lower value first."
                 ) from exc
-            frame = frame[
-                values.gt(lo)
-                if condition == "greater"
-                else values.lt(lo)
-                if condition == "less"
-                else values.between(lo, hi)
-            ]
+
+            # Compare float columns at their stored precision and integers exactly.
+            if pd.api.types.is_float_dtype(values):
+                lo, hi = float(lo), float(hi)
+
+            def matches(value):
+                if pd.isna(value):
+                    return False
+                v = (
+                    int(value)
+                    if pd.api.types.is_integer_dtype(values)
+                    else float(value)
+                )
+                if condition == "greater":
+                    return v > lo
+                if condition == "less":
+                    return v < lo
+                return lo <= v <= hi
+
+            frame = frame.loc[values.map(matches).astype(bool)]
+        elif condition == "equals" and not q:
+            raise ValueError("Enter a value or choose Is missing.")
         elif q:
             strings = values.astype("string").str.casefold()
             term = q.casefold()
@@ -411,7 +465,12 @@ def rows(
                 if condition == "starts"
                 else strings.str.contains(term, regex=False, na=False)
             ]
-        frame = frame.sort_values(column, ascending=not descending, kind="stable")
+    if sort or column:
+        if (sort or column) not in frame:
+            raise ValueError("Choose an existing sort column.")
+        frame = frame.sort_values(
+            sort or column, ascending=not descending, kind="stable"
+        )
     view = frame.iloc[page * size : (page + 1) * size]
     return dict(
         rows=len(frame),
@@ -513,15 +572,142 @@ def events(ws: Workspace = Depends(workspace)):
         ]
 
 
+def save_run(ws, kind, result):
+    event = dict(**result)
+    event.update(version=ws.head, created=time.time(), run=db.uid(), stage=kind)
+    db.append(ws, kind, event)
+    if not ws.owner:
+        ws.runs = [event, *ws.runs][:30]
+    ws.results[kind] = event
+    return event
+
+
 @app.post("/api/evaluate")
-def evaluate(options: Experiment, ws: Workspace = Depends(workspace)):
+def evaluate(
+    options: Experiment, background: bool = False, ws: Workspace = Depends(workspace)
+):
     with ws.mutex:
         if not ws.applied:
             raise HTTPException(409, "Apply an approved plan first.")
+        if not ws.cfg or not ws.cfg.target or ws.before["readiness"]["blockers"]:
+            raise ValueError(
+                "Choose a supervised objective and resolve readiness blockers before comparison."
+            )
+        if background and ws.owner and jobs.URL:
+            task = jobs.Task(
+                kind="evaluation",
+                settings=ws.cfg,
+                plan=ws.applied[1],
+                experiment=options,
+                version=ws.head,
+            )
+            return {"job": jobs.submit(ws.owner, ws.key, task)}
         result = jobs.experiment(ws, ws.applied[1], options)
-        db.append(ws, "evaluation", dict(version=ws.head, **result))
-        ws.results["evaluation"] = result
-        return result
+        return save_run(ws, "evaluation", result)
+
+
+def run_page(ws, page=0, run=""):
+    if not ws.owner:
+        return [r for r in ws.runs if not run or r["run"] == run][
+            page * 10 : page * 10 + 10
+        ]
+    with db.transaction() as session:
+        query = select(db.Record).where(
+            db.Record.dataset == ws.key, db.Record.kind.in_(["evaluation", "final"])
+        )
+        if run:
+            query = query.where(db.Record.payload["run"].as_string() == run)
+        rows = session.scalars(
+            query.order_by(db.Record.sequence.desc()).offset(page * 10).limit(10)
+        )
+        return [dict(r.payload, stage=r.kind, created=r.created) for r in rows]
+
+
+@app.get("/api/experiments")
+def history(page: int = Query(0, ge=0, le=10000), ws: Workspace = Depends(workspace)):
+    with ws.mutex:
+        return {"runs": run_page(ws, page), "tested": ws.tested}
+
+
+@app.post("/api/collect/{key}")
+def collect(key: str, ws: Workspace = Depends(workspace)):
+    """Attach completed comparisons to their saved version once, never to a changed head."""
+    with ws.mutex, db.transaction() as session:
+        item = session.get(db.Job, key)
+        if not item or not ws.owner or item.dataset != ws.key:
+            raise HTTPException(404, "Unavailable job.")
+        task = jobs.Task(**item.request)
+        if (
+            item.state != "completed"
+            or task.kind != "evaluation"
+            or not ws.applied
+            or task.version != ws.head
+            or task.settings != ws.cfg
+            or task.plan != ws.applied[1]
+        ):
+            raise HTTPException(
+                409, "Restore the saved task version before viewing this comparison."
+            )
+        result = item.result
+    with ws.mutex:
+        if not ws.applied or task.version != ws.head:
+            raise HTTPException(409, "Restore the saved task version.")
+        with db.transaction() as session:
+            saved = session.scalar(
+                select(db.Record).where(
+                    db.Record.dataset == ws.key,
+                    db.Record.kind == "evaluation",
+                    db.Record.payload["jobId"].as_string() == key,
+                )
+            )
+            if saved:
+                ws.results["evaluation"] = saved.payload
+                return saved.payload
+        return save_run(ws, "evaluation", dict(result, jobId=key))
+
+
+class Selection(BaseModel, extra="forbid"):
+    run: str = Field(max_length=64)
+    model: Algorithm
+    strategy: Strategy
+    acknowledge: bool = False
+
+
+@app.post("/api/final")
+def final(selection: Selection, ws: Workspace = Depends(workspace)):
+    with ws.mutex:
+        rows = run_page(ws, run=selection.run)
+        if (
+            not rows
+            or rows[0]["stage"] != "evaluation"
+            or rows[0]["version"] != ws.head
+            or not ws.applied
+        ):
+            raise HTTPException(409, "Compare models on the active version first.")
+        event = rows[0]
+        if not any(
+            r["model"] == selection.model and r["strategy"] == selection.strategy
+            for r in event["results"]
+        ):
+            raise ValueError("Select a model and strategy from this comparison.")
+        if ws.tested and not selection.acknowledge:
+            raise HTTPException(
+                409,
+                "Test results were inspected previously. Acknowledge reuse before evaluating again.",
+            )
+        result = final_score(
+            ws.parts[0],
+            ws.parts[1],
+            ws.cfg,
+            ws.applied[1],
+            selection.model,
+            selection.strategy,
+        )
+        final_event = save_run(
+            ws, "final", dict(result, comparison=selection.run, repeated=ws.tested)
+        )
+        ws.tested = True
+        return final_event
 
 
 @app.post("/api/drift")

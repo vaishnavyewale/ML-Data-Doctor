@@ -97,10 +97,16 @@ def perform(key):
         task = Task(**job.request)
         with active.track_inprogress(), duration.labels(task.kind).time():
             ws, _ = load(owner, job.dataset)
+            if task.version:
+                ws.restore(task.version, persist=False)
+                if task.kind == "evaluation" and ws.applied[1] != task.plan:
+                    raise ValueError("Select the saved plan for this version.")
+            elif ws.cfg and ws.cfg != task.settings:
+                ws.change_analysis(task.settings)
             report = ws.configure(task.settings)
             check()
             if task.kind == "profile":
-                result = report
+                result = ws.applied[2] if task.version else report
             elif task.kind == "preprocess":
                 result = ws.candidate(task.plan)[2]
             elif task.kind == "drift":
@@ -176,7 +182,18 @@ def experiment(ws, plan, options, check=lambda: None):
         raise ValueError(
             "Resolve blocking leakage or integrity issues before evaluation."
         )
-    return evaluate(ws.source.loc[ws.parts[0].index], ws.cfg, plan, options, check)
+    train = ws.parts[0]
+    result = evaluate(ws.source.loc[train.index], ws.cfg, plan, options, check)
+    result.update(
+        settings=ws.cfg.model_dump(mode="json"),
+        steps=plan.model_dump()["steps"],
+        training=len(train),
+        testing=ws.before["heldOut"],
+        inputs=list(train),
+        identifiers=sorted(identifiers(train, ws.cfg)),
+        split=ws.before["readiness"]["strategy"],
+    )
+    return result
 
 
 def submit(owner, key, task):

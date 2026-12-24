@@ -107,3 +107,42 @@ def test_formats():
         assert anomaly_count(df.x, method, 3.5) is not None
         assert anomaly_count(df.y, method, 3.5) is None
     assert anomaly_count(pd.Series([0, 0, 0, 0, 1, 2]), "mad", 3.5) is None
+
+
+def test_regression_paired_models_and_training_only(monkeypatch):
+    from ml_data_doctor import evaluation
+    from ml_data_doctor.versions import Workspace
+
+    source = dataset().assign(y=lambda d: d.x**2 + 2)
+    cfg = Settings(task="regression", target="y", holdout=0.2)
+    ws = Workspace(source)
+    ws.configure(cfg)
+    training, held = ws.parts
+    fits = []
+    original = evaluation.execute
+
+    def capture(a, b, settings, plan):
+        fits.append((set(a.index), set(b.index)))
+        return original(a, b, settings, plan)
+
+    monkeypatch.setattr(evaluation, "execute", capture)
+    opts = Experiment(models=["ridge", "tree"], folds=3)
+    plan = Plan(
+        steps=[dict(column="x", action="scale"), dict(column="color", action="onehot")]
+    )
+    result = evaluate(training, cfg, plan, opts)
+    assert len(fits) == 3
+    for a, b in fits:
+        assert not a & b and not (a | b) & set(held.index)
+    assert all("matrix" not in row["folds"][0] for row in result["results"])
+    assert all(row["folds"][0]["features"] == 3 for row in result["results"])
+    assert result["metric"] == "mae"
+    with pytest.raises(ValueError, match="metric"):
+        evaluate(training, cfg, plan, Experiment(metric="accuracy"))
+    with pytest.raises(ValueError, match="classes|class examples"):
+        evaluate(
+            dataset().assign(y=[0] * 79 + [1]),
+            Settings(task="classification", target="y", holdout=0.2),
+            Plan(steps=[]),
+            Experiment(),
+        )

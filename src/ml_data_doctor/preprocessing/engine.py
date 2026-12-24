@@ -40,6 +40,8 @@ class Settings(BaseModel):
     percentiles: tuple[float, ...] = (0.05, 0.95)
     method: Literal["iqr", "z", "mad", "isolation", "lof"] = "iqr"
     threshold: float = Field(default=3.5, gt=0, le=20)
+    exclude_missing_target: bool = False
+    deduplicate_before_split: bool = False
     shuffle: bool = True
     stratify: bool = True
     seed: int = Field(default=42, ge=0, le=2147483647)
@@ -92,8 +94,19 @@ def split(df: pd.DataFrame, cfg: Settings) -> tuple:
     }
     if roles - set(df) or cfg.target in roles:
         raise ValueError("Choose existing roles separate from the outcome.")
-    if cfg.target and df[cfg.target].isna().any():
-        raise ValueError("Missing outcomes. Resolve them or use exploration.")
+    if cfg.target:
+        missing = df[cfg.target].isna()
+        if missing.any() and not cfg.exclude_missing_target:
+            raise ValueError(
+                f"{int(missing.sum())} missing target values in {cfg.target}. Review and exclude unlabelled rows or choose another target."
+            )
+        df = df.loc[~missing]
+        if cfg.deduplicate_before_split:
+            df = df.drop_duplicates()
+        if len(df) < 3:
+            raise ValueError(
+                "Too few labelled rows to split. Choose another target or use exploration."
+            )
     if cfg.task == "classification" and df[cfg.target].nunique() < 2:
         raise ValueError("Classification requires two or more classes.")
     overrides = set(cfg.feature_overrides)
@@ -157,6 +170,10 @@ def split(df: pd.DataFrame, cfg: Settings) -> tuple:
         or not set(test[cfg.target]) <= set(train[cfg.target])
     ):
         raise ValueError("Insufficient class support in training.")
+    if cfg.task == "regression" and train[cfg.target].nunique() < 2:
+        raise ValueError(
+            "Regression needs varying training outcomes. Choose another target or split."
+        )
     return train, test
 
 

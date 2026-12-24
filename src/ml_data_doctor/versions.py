@@ -31,6 +31,9 @@ class Workspace:
     head: int = 0
     next_version: int = 1
     results: dict = field(default_factory=dict)
+    name: str = "Dataset"
+    runs: list = field(default_factory=list)
+    tested: bool = False
     contract: dict = field(default_factory=dict)
     mutex: RLock = field(default_factory=RLock)
 
@@ -40,8 +43,22 @@ class Workspace:
         if not self.cfg:
             parts = split(self.source, cfg)
             report = assess(*parts, cfg)
+            missing = int(self.source[cfg.target].isna().sum()) if cfg.target else 0
+            report["unlabelled"] = missing
+            report["duplicatesExcluded"] = (
+                len(self.source) - report["rows"] - report["heldOut"] - missing
+            )
             self.parts, self.before, self.cfg = parts, report, cfg
         return self.before
+
+    def change_analysis(self, cfg):
+        # Validate on a temporary view before replacing a working configuration.
+        draft = Workspace(self.source)
+        report = draft.configure(cfg)
+        self.parts, self.before, self.cfg = draft.parts, report, cfg
+        self.applied, self.pending, self.head = (), (), 0
+        self.results.clear()
+        return report
 
     def candidate(self, plan):
         if not self.cfg:
@@ -113,6 +130,10 @@ class Workspace:
             version=self.next_version,
             dataset=self.key,
             parent=self.head,
+            sourceVersion=0,
+            trainingRows=len(self.parts[0]),
+            testingRows=self.before["heldOut"],
+            initialScore=self.before["score"],
             created=time.time(),
             settings=self.cfg.model_dump(mode="json"),
             steps=plan.model_dump()["steps"],
@@ -139,20 +160,39 @@ class Workspace:
         entry = next((e for e in self.history if e["version"] == number), None)
         if not entry:
             raise HTTPException(404, "Unknown version.")
-        self.configure(Settings(**entry["settings"]))
-        result = self.candidate(Plan(steps=entry["steps"]))
+        view = Workspace(self.source)
+        view.configure(Settings(**entry["settings"]))
+        result = view.candidate(Plan(steps=entry["steps"]))
         if fingerprint(result[3]) != entry["fingerprint"]:
             raise HTTPException(409, "Recipe output changed. Check dependencies.")
         return result
 
     def restore(self, number, persist=True):
         result = self.materialize(number)
+        cfg = (
+            Settings(
+                **next(v["settings"] for v in self.history if v["version"] == number)
+            )
+            if number
+            else self.cfg
+        )
         if persist:
-            db.append(self, "head", {"version": number})
+            db.append(
+                self,
+                "head",
+                {
+                    "version": number,
+                    "settings": cfg.model_dump(mode="json") if cfg else None,
+                },
+            )
+        if cfg and cfg != self.cfg:
+            self.change_analysis(cfg)
         self.applied, self.head, self.pending = result, number, ()
         self.results.clear()
         return dict(
             version=number,
+            before=self.before,
+            settings=self.cfg,
             after=result[2] if result else self.before,
             steps=result[1].model_dump()["steps"] if result else [],
         )
