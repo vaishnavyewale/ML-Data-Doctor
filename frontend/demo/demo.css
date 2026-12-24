@@ -1,0 +1,26 @@
+a {
+  color: var(--accent);
+  text-decoration: underline;
+  text-underline-offset: 4px;
+  font-weight: 600;
+}
+.hero {
+  padding: clamp(20px, 5vw, 56px);
+  background: linear-gradient(120deg, #e1f4ef, #f6fbfa);
+  border: 1px solid #c7e4df;
+  border-radius: 20px;
+  margin-top: 24px;
+}
+.hero h1 {
+  max-width: 24ch;
+  font-size: clamp(2rem, 4vw, 3.2rem);
+  line-height: 1.12;
+  margin: 14px 0;
+}
+.hero p {
+  max-width: 70ch;
+}
+ol {
+  list-style: decimal;
+  padding-left: 24px;
+}
