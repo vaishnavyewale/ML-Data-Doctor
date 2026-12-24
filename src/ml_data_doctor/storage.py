@@ -1,7 +1,9 @@
 """Immutable source blobs, addressed only by generated UUIDs."""
 
 import os
+from contextlib import closing
 from pathlib import Path
+from urllib.parse import urlsplit
 from uuid import UUID
 
 from .config import MAX_BYTES
@@ -14,9 +16,24 @@ def remote():
     import boto3
 
     endpoint = os.getenv("DOCTOR_ENDPOINT")
-    if not endpoint:
+    url = urlsplit(endpoint or "")
+    if (
+        url.scheme not in {"http", "https"}
+        or not url.hostname
+        or url.username is not None
+        or url.query
+        or url.fragment
+    ):
         raise RuntimeError("Configure a private object storage endpoint.")
-    return boto3.client("s3", endpoint_url=endpoint)
+    from botocore.config import Config
+
+    return boto3.client(
+        "s3",
+        endpoint_url=endpoint,
+        config=Config(
+            connect_timeout=2, read_timeout=5, retries={"total_max_attempts": 2}
+        ),
+    )
 
 
 def put(key: str, data: bytes):
@@ -33,7 +50,12 @@ def put(key: str, data: bytes):
 def get(key: str) -> bytes:
     name = UUID(key).hex
     if BUCKET:
-        return remote().get_object(Bucket=BUCKET, Key=name)["Body"].read(MAX_BYTES + 1)
+        response = remote().get_object(Bucket=BUCKET, Key=name)
+        with closing(response["Body"]) as body:
+            data = body.read(MAX_BYTES + 1)
+        if len(data) != response["ContentLength"] or len(data) > MAX_BYTES:
+            raise OSError("Invalid stored object size.")
+        return data
     with (HOME / "objects" / name).open("rb") as file:
         return file.read(MAX_BYTES + 1)
 

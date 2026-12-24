@@ -76,7 +76,6 @@ def perform(key):
         if not change.rowcount:
             return
         job = session.get(db.Job, key)
-        task = Task(**job.request)
         owner = session.get(db.Dataset, job.dataset).owner
         queued.observe(max(0, time.time() - job.created))
     start = time.monotonic()
@@ -92,6 +91,7 @@ def perform(key):
                 raise InterruptedError()
 
     try:
+        task = Task(**job.request)
         with active.track_inprogress(), duration.labels(task.kind).time():
             ws, _ = load(owner, job.dataset)
             report = ws.configure(task.settings)
@@ -142,7 +142,9 @@ def experiment(ws, plan, options, check=lambda: None):
 def submit(owner, key, task):
     payload = task.model_dump(mode="json")
     with guard, db.transaction() as session:
-        db.owned(session, owner, key)
+        dataset = db.owned(session, owner, key)
+        if db.engine.dialect.name == "postgresql":
+            session.refresh(dataset, with_for_update=True)
         if task.kind == "drift":
             db.owned(session, owner, task.reference)
         pending = list(
@@ -169,12 +171,20 @@ def submit(owner, key, task):
 
 
 def stale():
+    """Expire lost claims independently of the maximum queue wait."""
+    now = time.time()
     with db.transaction() as session:
-        session.execute(
-            update(db.Job)
-            .where(
-                db.Job.state.in_(["running", "queued"]),
-                db.Job.updated < time.time() - MAX_SECONDS * 14,
+        for state, budget in (
+            ("running", MAX_SECONDS + 30),
+            ("queued", MAX_SECONDS * 14),
+        ):
+            expired = session.execute(
+                update(db.Job)
+                .where(db.Job.state == state, db.Job.updated < now - budget)
+                .values(
+                    state="failed",
+                    result={"detail": "Job expired. Submit again to retry."},
+                )
             )
-            .values(state="failed")
-        )
+            if expired.rowcount:
+                finished.labels("failed").inc(expired.rowcount)

@@ -26,7 +26,7 @@ from .profiler.upload import infer
 class Experiment(BaseModel):
     model: Literal["linear", "tree", "forest", "dummy"] = "linear"
     folds: int = Field(default=3, ge=2, le=5)
-    seconds: int = Field(default=30, ge=1, le=MAX_SECONDS)
+    seconds: int = Field(default=min(30, MAX_SECONDS), ge=1, le=MAX_SECONDS)
 
 
 def estimator(kind, cls, seed):

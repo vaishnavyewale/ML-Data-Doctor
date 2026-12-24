@@ -1,0 +1,21 @@
+# Recovery and storage
+
+## Backup and restore
+
+1. Schedule a write freeze. Block uploads and deletions, drain jobs, stop the API and worker, and suspend retention. Record the image digest, migration revision, bucket or volume identifier and effective parsing limits. Keep secrets separately.
+2. With PostgreSQL running, use `docker compose exec -T db pg_dump -U doctor -Fc -f /tmp/doctor.dump doctor` then `docker compose cp db:/tmp/doctor.dump ./doctor.dump` in a protected location outside source control. Use a fresh destination per backup. Avoid binary redirection through Windows PowerShell. Encrypt backups and restrict access to the dump, including its temporary container copy.
+3. Snapshot the matching objects volume or copy the bucket with object versions and checksums. SQL contains ownership and recipes. The original files are separate. Check every dataset ID against its UUID in lowercase hex without hyphens. Record counts and hashes before lifting the freeze.
+4. Restore to a clean isolated environment with the same software and limits. Disable registration and set DOCTOR_RETENTION_DAYS=0 during verification. Restore files or bucket first. Copy the dump to the new database container and run `createdb -U doctor recovered` then `pg_restore -U doctor -d recovered --exit-on-error /tmp/doctor.dump` there. Use a fresh Redis queue. Point both processes at the restored database and objects.
+5. Compare the manifest, verify migrations and reopen representative datasets as their owners. Check version heads, replayed values, exports and original hashes. Investigate missing or extra objects before cutover. Keep the old environment intact for rollback. Restore retention only after approval of the recovered data.
+
+## Job interruptions
+
+Check /health for process liveness and /ready for dependency access. Restore PostgreSQL, storage and Redis, then restart workers if necessary. Worker registration may outlive a killed process. Confirm a synthetic job completes. A single SQL claim guards each job. Pending identical submissions reuse its ID. A running claim expires after the processing limit plus 30 seconds, queued work after 14 times the limit. The API sweeps at startup and every 30 seconds while dependencies are healthy. Inspect job status and resubmit failed work explicitly. A late completion cannot replace a terminal status. Local cancellation is cooperative.
+
+## S3 configuration
+
+Set DOCTOR_BUCKET, DOCTOR_ENDPOINT and AWS_DEFAULT_REGION on both services. Supply AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY through private runtime configuration. Keep credentials out of URLs. Use HTTPS outside disposable local networks. Allow bucket health checks and object read, conditional create and deletion. Require support for If-None-Match on PUT. Versions replay from the original object and SQL events. Bucket versioning and lifecycle policies are separate operator controls. SQL and object operations have no shared transaction. Check for orphans and missing blobs after crashes, especially during deletion.
+
+## Disposable drill
+
+From the root with Docker Compose and Python 3.13 available, set a unique DOCTOR_IMAGE tag, run `docker build -t $env:DOCTOR_IMAGE .` in PowerShell, then `& "$HOME/.venvs/ml-data-doctor/Scripts/python.exe" scripts/recovery_drill.py`. The script creates a random Compose project with an ephemeral loopback port, private Moto S3 emulator and synthetic credentials. It removes only its project volumes on exit. It restores SQL against the surviving bucket. Moto loses objects on restart, so the outage check pauses it. This does not verify provider durability, bucket snapshot recovery or failover across hosts.

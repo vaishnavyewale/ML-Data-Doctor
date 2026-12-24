@@ -1,0 +1,9 @@
+services:
+  s3:
+    image: motoserver/moto:5.1.17
+  worker:
+    environment:
+      DOCTOR_MAX_SECONDS: "15"
+  app:
+    environment:
+      DOCTOR_MAX_SECONDS: "15"

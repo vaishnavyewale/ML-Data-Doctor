@@ -239,3 +239,37 @@ def test_excluded_derivatives(role):
     plan = Plan(steps=[{"action": "onehot", "column": "city"}])
     with pytest.raises(ValueError, match="excluded columns"):
         candidate(frame.iloc[:60], frame.iloc[60:], cfg, "selected", plan)
+
+
+def test_lost_claim_and_invalid_payload(client, monkeypatch):
+    signup(client)
+    key = create(client)
+    monkeypatch.setattr(jobs.pool, "submit", lambda *args: None)
+
+    def submit():
+        return (
+            client.post("/api/jobs/" + key, json={"kind": "profile", "settings": {}})
+            .raise_for_status()
+            .json()["id"]
+        )
+
+    first = submit()
+    with database.transaction() as session:
+        row = session.get(database.Job, first)
+        row.state = "running"
+        row.updated = time.time() - jobs.MAX_SECONDS - 31
+    jobs.stale()
+    jobs.finish(first, "completed", {})
+    assert client.get("/api/job/" + first).json()["state"] == "failed"
+    retry = submit()
+    assert retry != first
+    with database.transaction() as session:
+        session.get(database.Job, retry).request = {}
+    jobs.perform(retry)
+    assert client.get("/api/job/" + retry).json()["state"] == "failed"
+
+
+def test_storage_endpoint_rejects_inline_credentials(monkeypatch):
+    monkeypatch.setenv("DOCTOR_ENDPOINT", "https://example:secret@localhost")
+    with pytest.raises(RuntimeError, match="endpoint"):
+        storage.remote()
