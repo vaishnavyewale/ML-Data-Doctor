@@ -106,23 +106,49 @@ export function Explore({ p }: { p: Profile }) {
           {c.dtype} · {c.unique} unique · {c.missing} missing
         </p>
         {c.role === "identifier" ? (
-          <p className="warning">
-            Protected identifier · {c.repeated} repeated entries beyond the
-            first occurrence · {c.formats} distinct code lengths. Check
-            inconsistent lengths against source records. Kept in exports and
-            excluded from model inputs.
-          </p>
+          <div>
+            <p>
+              Protected identifier · {c.repeated}{" "}
+              {c.repeated === 1 ? "repeat" : "repeats"} beyond the first
+              occurrence. Repeated group identifiers may be intentional. Kept in
+              exports and excluded from model inputs.
+            </p>
+            {c.formats === 1 && (
+              <p>All observed identifiers have the same length.</p>
+            )}
+            {(c.formats ?? 0) > 1 && (
+              <p className="warning">
+                {c.formats} different lengths. Confirm that these formats are
+                expected.
+              </p>
+            )}
+          </div>
         ) : (
           <>
             {c.numeric && (
               <>
-                <p>
-                  Mean {fmt(c.stats.mean)} · Median {fmt(c.stats["50%"])} ·{" "}
-                  {p.issues.find(
-                    (i) => i.kind === "outliers" && i.column === c.name,
-                  )?.count ?? 0}{" "}
-                  outside IQR fences
-                </p>
+                <dl className="grid grid-cols-2 lg:grid-cols-4 gap-2">
+                  {Object.entries({
+                    Valid: p.rows - c.missing,
+                    Missing: c.missing,
+                    Mean: c.stats.mean,
+                    Median: c.stats["50%"],
+                    Minimum: c.stats.min,
+                    Maximum: c.stats.max,
+                    "Standard deviation": c.stats.std,
+                    "Outside IQR fences":
+                      p.issues.find(
+                        (i) => i.kind === "outliers" && i.column === c.name,
+                      )?.count ?? 0,
+                  }).map(([k, v]) => (
+                    <div key={k}>
+                      <dt>{k}</dt>
+                      <dd>
+                        <b>{Number.isFinite(v) ? fmt(v) : "Unavailable"}</b>
+                      </dd>
+                    </div>
+                  ))}
+                </dl>
                 <Box stats={c.stats} />
               </>
             )}
@@ -142,6 +168,13 @@ export function Explore({ p }: { p: Profile }) {
               </div>
             </details>
             <h3>{c.numeric ? "Histogram" : "Most Common Values"}</h3>
+            {!!c.bins.length && (
+              <p>
+                {c.numeric ? "Value or interval" : "Category"} · count and
+                percentage of {p.rows - c.missing} observed values. Missing
+                values are excluded.
+              </p>
+            )}
             {!c.bins.length && <p>No observed values.</p>}
             {c.bins.map(([label, n]) => (
               <div
@@ -163,7 +196,7 @@ export function Explore({ p }: { p: Profile }) {
                   value={n}
                 />
                 <b>
-                  {n} ({((100 * n) / p.rows).toFixed(1)}%)
+                  {n} ({((100 * n) / (p.rows - c.missing)).toFixed(1)}%)
                 </b>
               </div>
             ))}

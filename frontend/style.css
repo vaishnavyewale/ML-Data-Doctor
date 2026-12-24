@@ -595,3 +595,69 @@ td,
 .plan-status {
   position: static;
 }
+
+dialog {
+  border: 1px solid var(--accent);
+  background: white;
+  color: #14363a;
+  max-width: min(30rem, 92vw);
+  padding: 1.5rem;
+  border-radius: 1rem;
+  margin: auto;
+  line-height: 1.6;
+}
+dialog::backdrop {
+  background: #041b22aa;
+}
+dialog p {
+  margin-bottom: 1.2rem;
+}
+[data-theme="dark"] dialog {
+  background: #153338;
+  color: #efffff;
+}
+label.choice {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.4rem 0;
+}
+.choice input,
+.choice input[type="checkbox"] {
+  margin: 0;
+  flex: none;
+}
+label:has(input[type="checkbox"]) {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+article,
+details,
+fieldset {
+  min-width: 0;
+}
+details > summary,
+td,
+th {
+  overflow-wrap: anywhere;
+}
+
+.evidence {
+  grid-column: 1/-1;
+  max-width: 100%;
+  padding: 0.4rem 0;
+}
+.evidence mark {
+  background: #ffe5a6;
+  color: #442a00;
+  border-radius: 0.2rem;
+  padding: 0.18rem;
+}
+
+.model-table :is(td, th) {
+  min-width: 4.4rem;
+  padding: 0.5rem;
+  overflow-wrap: normal;
+  font-variant-numeric: tabular-nums;
+}

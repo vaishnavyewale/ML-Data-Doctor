@@ -30,7 +30,7 @@ export function available(
   if (action === "deduplicate")
     return p.duplicates > 0 && !steps.some((s) => s.action === action);
   const col = p.columns.find((c) => c.name === feature);
-  if (!col || col.role !== "feature") return false;
+  if (col?.role !== "feature") return false;
   const prior = steps.filter((s) => s.column === feature).map((s) => s.action);
   if (
     prior.includes(action) ||

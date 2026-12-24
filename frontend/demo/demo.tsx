@@ -1,3 +1,4 @@
+import { actionNames } from "../operations";
 import { createRoot } from "react-dom/client";
 import { useEffect, useState } from "react";
 import { Comparison } from "../Comparison";
@@ -71,24 +72,32 @@ function Dashboard({ name }: { name: keyof typeof examples }) {
       )}
       {tab === "Explore columns" && <Explore p={before} />}
       {tab === "Review suggestions" &&
-        before.issues.map((i) => (
-          <article key={i.id}>
-            <small>
-              {i.column ?? "Dataset"} / {i.risk}
-            </small>
-            <h3>{i.kind}</h3>
-            <p>
-              {i.reason} {i.cost}
-            </p>
-          </article>
-        ))}
+        before.issues
+          .filter(
+            (i) =>
+              i.kind !== "high cardinality" ||
+              !before.columns.some(
+                (c) => c.name === i.column && c.role === "identifier",
+              ),
+          )
+          .map((i) => (
+            <article key={i.id}>
+              <small>
+                {i.column ?? "Dataset"} / {i.risk}
+              </small>
+              <h3>{i.kind}</h3>
+              <p>
+                {i.reason} {i.cost}
+              </p>
+            </article>
+          ))}
       {tab === "Before and after" && (
         <>
           <article>
             <h3>Precomputed cleaning recipe</h3>
             {steps.map((s) => (
               <p key={s.action}>
-                {s.action} · {s.column ?? "exact duplicate rows"}
+                {actionNames[s.action]} · {s.column ?? "exact duplicate rows"}
               </p>
             ))}
             {name === "employees" && (
@@ -187,4 +196,6 @@ function Demo() {
     </>
   );
 }
-createRoot(document.getElementById("root")!).render(<Demo />);
+const root = document.getElementById("root");
+if (!root) throw Error("Could not find the sample workspace.");
+createRoot(root).render(<Demo />);

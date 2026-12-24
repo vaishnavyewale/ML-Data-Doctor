@@ -1,3 +1,4 @@
+import { number } from "./Experiments";
 import { useState, useEffectEvent, useEffect } from "react";
 import {
   Bar,
@@ -45,17 +46,17 @@ export function Readiness({ p }: { p: Profile }) {
           <summary>Weights and deductions</summary>
           <p>
             Weighted mean over known categories. Critical findings override it.
-            Usability is the percentage of non-target columns that are numeric
-            and varying, before feature exclusion. A categorical column can
-            still be useful after encoding. Sample reaches 100 at the larger of
-            30 rows and five per non-target column. This heuristic cannot
-            establish statistical power. Redundancy loses ten points per
-            detected duplicate column or high Pearson correlation (absolute
-            value at least 0.95, sampled within the first 16 columns).
+            Usability counts varying predictors after excluding protected roles.
+            Categorical inputs can be encoded. Unknown leakage is omitted from
+            the weighted average. Sample reaches 100 at the larger of 30 rows
+            and five per input feature. This heuristic cannot establish
+            statistical power. Redundancy loses ten points per detected
+            duplicate column or high Pearson correlation (absolute value at
+            least 0.95, sampled within the first 16 columns).
           </p>
           {Object.entries(r.deductions).map(([k, v]) => (
             <p key={k}>
-              {k} · −{v.toFixed(1)} points · weight {r.weights[k]}
+              {k} · {number(v)} points deducted · weight {r.weights[k]}
             </p>
           ))}
         </details>
@@ -74,6 +75,19 @@ export function Readiness({ p }: { p: Profile }) {
       </article>
       <article>
         <h2>Leakage review</h2>
+        {r.categories.leakage === null && (
+          <p className="warning">
+            Unknown · Check upstream processing and whether each feature is
+            available at prediction time. A high overall score cannot establish
+            safety.
+          </p>
+        )}
+        {!!r.needsEncoding?.length && (
+          <p>Consider encoding · {r.needsEncoding.join(", ")}</p>
+        )}
+        {!!r.unusable?.length && (
+          <p>Check constant or empty predictors · {r.unusable.join(", ")}</p>
+        )}
         {r.blockers.map((x) => (
           <p key={JSON.stringify(x)} className="warning">
             {x}
@@ -155,11 +169,19 @@ export function Explorer({ token, run }: { token: string; run: Runner }) {
     [page, move] = useState(0),
     [q, search] = useState(""),
     [column, choose] = useState(""),
+    [sortBy, sort] = useState(""),
     [desc, reverse] = useState(false),
     [condition, conditionSet] = useState("contains"),
     [upper, bound] = useState(""),
     [size, resize] = useState(25);
-  function load(i: number, c = column, d = desc, limit = size, clear = false) {
+  function load(
+    i: number,
+    c = column,
+    d = desc,
+    limit = size,
+    clear = false,
+    order = sortBy,
+  ) {
     run("Fetching rows", async () => {
       const next = await call<RowPage>(
         "rows?" +
@@ -170,6 +192,7 @@ export function Explorer({ token, run }: { token: string; run: Runner }) {
             upper,
             size: String(limit),
             column: c,
+            sort: clear ? "" : order,
             descending: String(d),
           }),
         token,
@@ -177,6 +200,7 @@ export function Explorer({ token, run }: { token: string; run: Runner }) {
       set(next);
       move(i);
       choose(c || next.columns[0]);
+      sort(clear ? "" : order);
       reverse(d);
     });
   }
@@ -184,7 +208,12 @@ export function Explorer({ token, run }: { token: string; run: Runner }) {
   useEffect(() => initial(), []);
   return (
     <article>
-      <h2>Active version · {data?.rows} matching rows</h2>
+      <h2>
+        Active version ·{" "}
+        {data
+          ? data.rows + (data.rows === 1 ? " matching row" : " matching rows")
+          : "Loading rows"}
+      </h2>
       <div className="grid sm:grid-cols-3 gap-3 items-end">
         <label>
           Filter column
@@ -268,9 +297,18 @@ export function Explorer({ token, run }: { token: string; run: Runner }) {
                 <th key={c}>
                   <button
                     type="button"
-                    onClick={() => load(0, c, c === column ? !desc : false)}
+                    onClick={() =>
+                      load(
+                        0,
+                        column,
+                        c === (sortBy || column) ? !desc : false,
+                        size,
+                        false,
+                        c,
+                      )
+                    }
                   >
-                    {c} {column === c ? (desc ? "↓" : "↑") : ""}
+                    {c} {(sortBy || column) === c ? (desc ? "↓" : "↑") : ""}
                   </button>
                 </th>
               ))}
@@ -305,12 +343,23 @@ export function Explorer({ token, run }: { token: string; run: Runner }) {
 type Experiment = {
   note: string;
   results: {
+    model: string;
     strategy: string;
     summary: Record<string, { mean: number; sd: number; delta: number } | null>;
     folds: { features: number; validation: number; matrix?: number[][] }[];
   }[];
 };
 type Drift = {
+  referenceName: string;
+  currentName: string;
+  referenceVersion: number;
+  currentVersion: number;
+  referenceRows: number;
+  currentRows: number;
+  stable: number;
+  threshold: number;
+  encoded: string[];
+  target?: string;
   added: string[];
   removed: string[];
   review: number;
@@ -355,7 +404,7 @@ function taskSummary(result: TaskResult | null) {
   if (result.results)
     return (
       result.results.length +
-      " preprocessing strategies compared by cross-validation. Holdout untouched."
+      " model and preparation combinations compared by cross-validation. Test data untouched."
     );
   return "Review the technical details for this task.";
 }
@@ -370,9 +419,18 @@ type Job = {
 };
 type ContractResult = {
   valid: boolean;
-  violations: { column: string; rule: string; count: number }[];
+  passed: number;
+  failed: number;
+  violations: {
+    column: string;
+    rule: string;
+    count: number;
+    rowLevel: boolean;
+    indices: number[];
+  }[];
 };
 type Props = {
+  file: string;
   run: Runner;
   token: string;
   head: number;
@@ -383,6 +441,7 @@ type Props = {
   mode: number;
 };
 export function Lab({
+  file,
   run,
   token,
   head,
@@ -392,14 +451,14 @@ export function Lab({
   settings,
   mode,
 }: Props) {
-  const [model, pick] = useState("linear"),
-    [folds, count] = useState(3),
-    [result, set] = useState<Experiment>(),
-    [text, edit] = useState(""),
+  const [text, edit] = useState(""),
     [validation, show] = useState<ContractResult>(),
     [drift, report] = useState<Drift>(),
     [reference, select] = useState(""),
     [items, list] = useState<LibraryItem[]>([]),
+    [savedVersions, versions] = useState<{ version: number; rows: number }[]>(
+      [],
+    ),
     [version, choose] = useState(0),
     [threshold, limit] = useState(0.2),
     [jobs, update] = useState<Job[]>([]),
@@ -410,6 +469,8 @@ export function Lab({
       result: TaskResult | null;
     }>(),
     [pollError, pollFailed] = useState("");
+  const [algorithm, chooseModel] = useState("linear"),
+    [folds, fold] = useState(3);
   const supervised = "target" in settings && !!settings.target;
   const download = (k: string) =>
     run("Preparing report", async () => {
@@ -441,8 +502,8 @@ export function Lab({
       !jobs.some((j) => ["queued", "running"].includes(j.state))
     )
       return;
-    const timer = setTimeout(() => void poll(), 4000);
-    return () => clearTimeout(timer);
+    const timer = setInterval(() => void poll(), 4000);
+    return () => clearInterval(timer);
   }, [mode, jobs]);
   const datasets = (
     <label>
@@ -450,7 +511,15 @@ export function Lab({
       <select
         value={reference}
         onChange={(e) => {
-          select(e.target.value);
+          const key = e.target.value;
+          select(key);
+          report(undefined);
+          show(undefined);
+          versions([]);
+          if (mode === 8 && key)
+            run("Loading reference versions", async () =>
+              versions(await call("library/" + key + "/versions")),
+            );
           choose(0);
         }}
       >
@@ -465,81 +534,6 @@ export function Lab({
       </select>
     </label>
   );
-  if (mode === 7)
-    return (
-      <article>
-        <h2>Baseline experiments</h2>
-        <p>
-          Apply a supervised version first. Compare the same folds using
-          training rows only. No final holdout scores.
-        </p>
-        <div className="grid sm:grid-cols-3 items-end gap-3">
-          <label>
-            Model
-            <select value={model} onChange={(e) => pick(e.target.value)}>
-              <option value="linear">Linear / logistic</option>
-              <option value="tree">Decision tree</option>
-              <option value="forest">Random forest</option>
-              <option value="dummy">Dummy</option>
-            </select>
-          </label>
-          <label>
-            Folds
-            <select value={folds} onChange={(e) => count(+e.target.value)}>
-              {[2, 3, 4, 5].map((x) => (
-                <option key={x}>{x}</option>
-              ))}
-            </select>
-          </label>
-          <button
-            type="button"
-            disabled={!head || !supervised}
-            className="primary"
-            onClick={() =>
-              run("Comparing folds", async () =>
-                set(
-                  await call<Experiment>("evaluate", token, { model, folds }),
-                ),
-              )
-            }
-          >
-            Compare models
-          </button>
-        </div>
-        {result && (
-          <>
-            <p>{result.note}</p>
-            <div className="grid lg:grid-cols-3 gap-3">
-              {result.results.map((x) => (
-                <article key={x.strategy}>
-                  <h3>{x.strategy}</h3>
-                  {Object.entries(x.summary).map(([key, v]) => (
-                    <p key={key}>
-                      <b>{key}</b>{" "}
-                      {v
-                        ? v.mean.toFixed(3) +
-                          " ± " +
-                          v.sd.toFixed(3) +
-                          " (Δ " +
-                          v.delta.toFixed(3) +
-                          ")"
-                        : "Undefined"}
-                    </p>
-                  ))}
-                  <details>
-                    <summary>Metrics by fold and confusion matrices</summary>
-                    <pre>{JSON.stringify(x.folds, null, 2)}</pre>
-                  </details>
-                </article>
-              ))}
-            </div>
-            <button type="button" onClick={() => download("evaluation")}>
-              Evaluation PDF
-            </button>
-          </>
-        )}
-      </article>
-    );
   if (mode === 8)
     return (
       <article className="space-y-4">
@@ -557,13 +551,21 @@ export function Lab({
         </p>
         {datasets}
         <label>
-          Reference version · 0 for original
-          <input
-            type="number"
-            min={0}
+          Reference version
+          <select
             value={version}
-            onChange={(e) => choose(+e.target.value)}
-          />
+            onChange={(e) => {
+              choose(+e.target.value);
+              report(undefined);
+            }}
+          >
+            <option value="0">Original partition</option>
+            {(reference ? savedVersions : history).map((v) => (
+              <option key={v.version} value={v.version}>
+                Version {v.version} · {v.rows} rows
+              </option>
+            ))}
+          </select>
         </label>
         <label>
           Review threshold
@@ -573,7 +575,10 @@ export function Lab({
             max={1}
             step={0.01}
             value={threshold}
-            onChange={(e) => limit(+e.target.value)}
+            onChange={(e) => {
+              limit(+e.target.value);
+              report(undefined);
+            }}
           />
         </label>
         <button
@@ -605,6 +610,21 @@ export function Lab({
               {drift.added.join(", ") || "none"} · Removed{" "}
               {drift.removed.join(", ") || "none"}
             </p>
+            <p>
+              {drift.referenceName} v{drift.referenceVersion} ·{" "}
+              {drift.referenceRows} rows → {drift.currentName} v
+              {drift.currentVersion} · {drift.currentRows} rows. {drift.stable}{" "}
+              stable features. Review when PSI or the absolute change in missing
+              fraction reaches {drift.threshold}. Fewer than 20 observed values
+              per side cannot establish stability.
+            </p>
+            {!!drift.encoded.length && (
+              <p>
+                Expected structure change · one-hot encoding replaced{" "}
+                {drift.encoded.join(", ")}. A new schema alone does not imply
+                population drift.
+              </p>
+            )}
             <p>{drift.note}</p>
             {!!drift.excludedIdentifiers?.length && (
               <p>
@@ -615,7 +635,9 @@ export function Lab({
             {drift.features.map((f) => (
               <details key={f.name}>
                 <summary>
-                  {f.name} · {f.status} · PSI {f.psi?.toFixed(3) ?? "—"}
+                  {f.name}
+                  {drift.target === f.name ? " (prediction target)" : ""} ·{" "}
+                  {f.status} · PSI {f.psi?.toFixed(3) ?? "—"}
                 </summary>
                 <p>
                   JS {f.js?.toFixed(3) ?? "—"} · Missing change{" "}
@@ -645,7 +667,29 @@ export function Lab({
                     </BarChart>
                   </ResponsiveContainer>
                 )}
-                <pre>{JSON.stringify(f, null, 2)}</pre>
+                {!!f.reference && (
+                  <div className="overflow-auto">
+                    <table>
+                      <caption>Smoothed proportions by reference bin</caption>
+                      <thead>
+                        <tr>
+                          <th>Bin</th>
+                          <th>Reference</th>
+                          <th>Current</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {f.reference.map((v, i) => (
+                          <tr key={String(i) + v}>
+                            <th>{i}</th>
+                            <td>{number(v)}</td>
+                            <td>{number(f.current?.[i])}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
               </details>
             ))}
             {head > 0 && (
@@ -662,8 +706,9 @@ export function Lab({
       <article className="space-y-3">
         <h2>Data Validation Rules</h2>
         <p>
-          Review proposed constraints before approval. Edit JSON or plain YAML.
-          Use a saved dataset to validate another table.
+          Review Issues finds possible errors. Here you decide what must be
+          true. Suggestions reflect observed data and need your approval. Test
+          them here or against another saved dataset.
         </p>
         {datasets}
         <Rules
@@ -674,7 +719,7 @@ export function Lab({
           }}
         />
         <details>
-          <summary>Advanced JSON or YAML</summary>
+          <summary>Advanced settings · JSON or YAML</summary>
           <textarea
             aria-label="Contract"
             rows={14}
@@ -685,9 +730,10 @@ export function Lab({
             }}
           />
         </details>
-        {[false, true].map((approve) => (
+        {(validation ? [false, true] : [false]).map((approve) => (
           <button
             type="button"
+            className={approve ? "" : "primary"}
             key={String(approve)}
             onClick={() =>
               run("Checking rules", async () =>
@@ -701,16 +747,34 @@ export function Lab({
               )
             }
           >
-            {approve ? "Approve and validate" : "Validate draft"}
+            {approve ? "Save approved rules" : "Validate dataset"}
           </button>
         ))}
         {validation && (
           <>
             <h3>{validation.valid ? "Contract passed" : "Rule violations"}</h3>
-            {validation.violations.map((x) => (
-              <p key={JSON.stringify(x)}>
-                {x.column} · {x.rule} · {x.count}
-              </p>
+            <p role="status">
+              {validation.passed} {validation.passed === 1 ? "rule" : "rules"}{" "}
+              passed. {validation.failed} failed.
+            </p>
+            {validation.violations.map((x, i) => (
+              <div key={x.column + x.rule}>
+                <p>
+                  <b>{x.column ?? "Dataset"}</b> · {x.rule} · {x.count}{" "}
+                  {x.rowLevel ? "affected records" : "violations"}. Check the
+                  source or revise this expectation.
+                </p>
+                {x.rowLevel && (
+                  <Failure
+                    key={x.column + ":" + x.rule}
+                    token={token}
+                    text={text}
+                    reference={reference}
+                    index={i}
+                    total={x.count}
+                  />
+                )}
+              </div>
             ))}
             <button
               type="button"
@@ -734,7 +798,10 @@ export function Lab({
     );
   return (
     <article className="space-y-4">
-      <h2>Background Tasks</h2>
+      <h2>Running Tasks</h2>
+      <p>
+        {file} · Includes recently finished tasks. Progress is shown by status.
+      </p>
       {pollError && <p role="alert">{pollError}</p>}
       {!user ? (
         <p>Sign in before uploading to use the persistent queue.</p>
@@ -756,9 +823,36 @@ export function Lab({
             </p>
           )}
           <p>
-            Uses the active saved recipe. Background evaluation uses the linear
-            family with three folds.
+            {head ? "Uses saved version " + head : "Original training data"} ·
+            For several models at once, start in Experiments.
           </p>
+          {kind === "evaluation" && (
+            <>
+              <label>
+                Algorithm
+                <select
+                  value={algorithm}
+                  onChange={(e) => chooseModel(e.target.value)}
+                >
+                  <option value="linear">
+                    {"task" in settings && settings.task === "classification"
+                      ? "Logistic Regression"
+                      : "Linear Regression"}
+                  </option>
+                  <option value="tree">Decision Tree</option>
+                  <option value="forest">Random Forest</option>
+                </select>
+              </label>
+              <label>
+                Training folds
+                <select value={folds} onChange={(e) => fold(+e.target.value)}>
+                  {[2, 3, 4, 5].map((n) => (
+                    <option key={n}>{n}</option>
+                  ))}
+                </select>
+              </label>
+            </>
+          )}
           <button
             type="button"
             disabled={kind === "evaluation" && (!supervised || !head)}
@@ -770,6 +864,7 @@ export function Lab({
                   plan: {
                     steps: history.find((h) => h.version === head)?.steps || [],
                   },
+                  experiment: { models: [algorithm], folds },
                   reference: reference || id,
                   version: head,
                 });
@@ -787,11 +882,24 @@ export function Lab({
             <div className="entry" key={j.id}>
               <div>
                 <b>
-                  {j.kind} / v{j.version} / {j.state}
+                  {j.kind === "profile"
+                    ? "Data profile"
+                    : j.kind === "preprocess"
+                      ? "Plan preview"
+                      : j.kind === "evaluation"
+                        ? "Model evaluation"
+                        : "Drift analysis"}{" "}
+                  / {j.version ? "v" + j.version : "original partition"} /{" "}
+                  {j.state}
                 </b>
                 <p>
                   Queued {formatTime(j.created)}
                   {j.started && " / started " + formatTime(j.started)}
+                  {j.started &&
+                    j.state === "running" &&
+                    " / " +
+                      Math.max(0, Math.round(Date.now() / 1000 - j.started)) +
+                      " s elapsed"}
                   {j.state !== "queued" && j.state !== "running" && (
                     <>
                       {" "}
@@ -804,6 +912,25 @@ export function Lab({
                   )}
                 </p>
               </div>
+              {j.kind === "evaluation" &&
+                j.state === "completed" &&
+                j.version === head && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      run("Linking comparison", async () => {
+                        await call("collect/" + j.id, token, {});
+                        display({
+                          name: "Saved in Versions & Experiments",
+                          state: "completed",
+                          result: null,
+                        });
+                      })
+                    }
+                  >
+                    Save comparison to history
+                  </button>
+                )}
               {j.state === "failed" && (
                 <button
                   type="button"
@@ -869,6 +996,23 @@ export function Lab({
                 {details.name} / {details.state}
               </h3>
               <p>{taskSummary(details.result)}</p>
+              {details.result?.results &&
+                (details.result as Experiment).results.map((x) => (
+                  <section key={x.model + ":" + x.strategy}>
+                    <h4>
+                      {x.model} · {x.strategy}
+                    </h4>
+                    {Object.entries(x.summary).map(([k, v]) => (
+                      <p key={k}>
+                        {k} · {v ? number(v.mean) : "Unavailable"}
+                      </p>
+                    ))}
+                    <details>
+                      <summary>Advanced fold diagnostics</summary>
+                      <pre>{JSON.stringify(x.folds, null, 2)}</pre>
+                    </details>
+                  </section>
+                ))}
               <details>
                 <summary>Technical details</summary>
                 <pre>{JSON.stringify(details.result, null, 2)}</pre>
@@ -878,6 +1022,92 @@ export function Lab({
         </>
       )}
     </article>
+  );
+}
+
+function Failure({
+  token,
+  text,
+  reference,
+  index,
+  total,
+}: {
+  token: string;
+  text: string;
+  reference: string;
+  index: number;
+  total: number;
+}) {
+  const [data, set] = useState<{
+      indices: number[];
+      columns: string[];
+      sample: (number | string | null)[][];
+    }>(),
+    [page, move] = useState(0),
+    [error, fail] = useState("");
+  async function load(n: number) {
+    try {
+      fail("");
+      set(
+        await call("contract?evidence=" + index + "&page=" + n, token, {
+          text,
+          reference: reference || null,
+        }),
+      );
+      move(n);
+    } catch {
+      fail("Run validation again to refresh affected rows.");
+    }
+  }
+  return (
+    <details
+      onToggle={(e) => {
+        if (e.currentTarget.open && !data) void load(0);
+      }}
+    >
+      <summary>View affected rows</summary>
+      {error && <p role="alert">{error}</p>}
+      {data && (
+        <>
+          <div className="overflow-auto">
+            <table>
+              <thead>
+                <tr>
+                  <th>Source index</th>
+                  {data.columns.map((c) => (
+                    <th key={c}>{c}</th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody>
+                {data.sample.map((row, i) => (
+                  <tr key={data.indices[i]}>
+                    <th>{data.indices[i]}</th>
+                    {row.map((v, j) => (
+                      <td key={data.columns[j]}>{v ?? "Missing"}</td>
+                    ))}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          <button
+            type="button"
+            disabled={!page}
+            onClick={() => void load(page - 1)}
+          >
+            Previous
+          </button>
+          <button
+            type="button"
+            disabled={(page + 1) * 20 >= total}
+            onClick={() => void load(page + 1)}
+          >
+            Next
+          </button>
+        </>
+      )}
+    </details>
   );
 }
 
@@ -900,12 +1130,27 @@ function Rules({
   const current = columns.includes(selected) ? selected : columns[0];
   const rule = doc.columns[current];
   if (!rule || typeof rule !== "object") return null;
-  function update(key: string, value: unknown) {
+  function update(key: string, value: unknown, name = current) {
     change(
       JSON.stringify(
         {
           ...doc,
-          columns: { ...doc.columns, [current]: { ...rule, [key]: value } },
+          columns: {
+            ...doc.columns,
+            [name]: {
+              ...doc.columns[name],
+              ...(key === "kind"
+                ? {
+                    minimum: null,
+                    maximum: null,
+                    start: null,
+                    end: null,
+                    format: null,
+                  }
+                : {}),
+              [key]: value,
+            },
+          },
         },
         null,
         2,
@@ -913,40 +1158,111 @@ function Rules({
     );
   }
   return (
-    <div className="grid sm:grid-cols-2 gap-3">
-      <label>
-        Column
-        <select value={current} onChange={(e) => pick(e.target.value)}>
-          {columns.map((c) => (
-            <option key={c}>{c}</option>
-          ))}
-        </select>
-      </label>
-      <label>
-        Type
-        <select
-          value={String(rule.kind)}
-          onChange={(e) => update("kind", e.target.value)}
-        >
-          {["number", "text", "date"].map((v) => (
-            <option key={v}>{v}</option>
-          ))}
-        </select>
-      </label>
-      {["required", "nullable", "unique"].map((k) => (
-        <label key={k}>
-          <input
-            type="checkbox"
-            checked={Boolean(rule[k] ?? k !== "unique")}
-            onChange={(e) => update(k, e.target.checked)}
-          />
-          {k}
+    <>
+      <div className="overflow-auto max-h-72">
+        <table>
+          <caption>Suggested or saved expectations</caption>
+          <thead>
+            <tr>
+              <th>Column</th>
+              <th>Rule</th>
+              <th>Enabled</th>
+              <th>Action</th>
+            </tr>
+          </thead>
+          <tbody>
+            {columns.map((name) => {
+              const r = doc.columns[name];
+              if (!r || typeof r !== "object") return null;
+              return (
+                <tr key={name}>
+                  <th>{name}</th>
+                  <td>
+                    {String(r.kind)} ·{" "}
+                    {r.nullable === false
+                      ? "no missing values"
+                      : "missing values allowed"}
+                    {r.unique ? " · unique" : ""}
+                  </td>
+                  <td>
+                    <input
+                      type="checkbox"
+                      aria-label={"Enable " + name}
+                      checked={r.enabled !== false}
+                      onChange={(e) =>
+                        update("enabled", e.target.checked, name)
+                      }
+                    />
+                  </td>
+                  <td>
+                    <button
+                      type="button"
+                      onClick={() => pick(name)}
+                      aria-pressed={current === name}
+                    >
+                      Edit
+                    </button>
+                  </td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+      <div className="grid sm:grid-cols-2 gap-3">
+        <label>
+          Column
+          <select value={current} onChange={(e) => pick(e.target.value)}>
+            {columns.map((c) => (
+              <option key={c}>{c}</option>
+            ))}
+          </select>
         </label>
-      ))}
-      {["minimum", "maximum", "missing", "start", "end", "lessThan"].map(
-        (k) => (
+        <label>
+          Type
+          <select
+            value={String(rule.kind)}
+            onChange={(e) => update("kind", e.target.value)}
+          >
+            {["number", "text", "date"].map((v) => (
+              <option key={v}>{v}</option>
+            ))}
+          </select>
+        </label>
+        {["required", "nullable", "unique"].map((k) => (
           <label key={k}>
-            {k === "missing" ? "Maximum missing fraction" : k}
+            <input
+              type="checkbox"
+              checked={Boolean(rule[k] ?? k !== "unique")}
+              onChange={(e) => update(k, e.target.checked)}
+            />
+            {k === "required"
+              ? "Column must exist"
+              : k === "nullable"
+                ? "Allow missing values"
+                : "Prevent duplicate values"}
+          </label>
+        ))}
+        {[
+          ...(rule.kind === "number"
+            ? ["minimum", "maximum"]
+            : rule.kind === "date"
+              ? ["start", "end"]
+              : []),
+          ...(rule.nullable === false ? [] : ["missing"]),
+          "lessThan",
+        ].map((k) => (
+          <label key={k}>
+            {
+              {
+                missing: "Maximum missing values (%)",
+                start: "Earliest date",
+                end: "Latest date",
+                minimum: "Minimum",
+                maximum: "Maximum",
+                lessThan: "Must be less than column",
+              }[k]
+            }
             <input
               type={
                 k === "start" || k === "end"
@@ -955,46 +1271,55 @@ function Rules({
                     ? "text"
                     : "number"
               }
-              value={String(rule[k] ?? "")}
+              min={k === "missing" ? 0 : undefined}
+              max={k === "missing" ? 100 : undefined}
+              step="any"
+              value={
+                k === "missing" && rule[k] != null
+                  ? number(Number(rule[k]) * 100)
+                  : String(rule[k] ?? "")
+              }
               onChange={(e) =>
                 update(
                   k,
                   e.target.value === ""
                     ? undefined
                     : e.target.type === "number"
-                      ? Number(e.target.value)
+                      ? Number(e.target.value) / (k === "missing" ? 100 : 1)
                       : e.target.value,
                 )
               }
             />
           </label>
-        ),
-      )}
-      <label>
-        Allowed values (one per line)
-        <textarea
-          value={Array.isArray(rule.allowed) ? rule.allowed.join("\n") : ""}
-          onChange={(e) =>
-            update(
-              "allowed",
-              e.target.value ? e.target.value.split("\n") : null,
-            )
-          }
-        />
-      </label>
-      <label>
-        Format
-        <select
-          value={String(rule.format ?? "")}
-          onChange={(e) => update("format", e.target.value || null)}
-        >
-          {["", "digits", "letters", "email"].map((v) => (
-            <option key={v} value={v}>
-              {v || "Any"}
-            </option>
-          ))}
-        </select>
-      </label>
-    </div>
+        ))}
+        <label>
+          Allowed values (one per line)
+          <textarea
+            value={Array.isArray(rule.allowed) ? rule.allowed.join("\n") : ""}
+            onChange={(e) =>
+              update(
+                "allowed",
+                e.target.value ? e.target.value.split("\n") : null,
+              )
+            }
+          />
+        </label>
+        {rule.kind === "text" && (
+          <label>
+            Format
+            <select
+              value={String(rule.format ?? "")}
+              onChange={(e) => update("format", e.target.value || null)}
+            >
+              {["", "digits", "letters", "email"].map((v) => (
+                <option key={v} value={v}>
+                  {v || "Any"}
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
+      </div>
+    </>
   );
 }

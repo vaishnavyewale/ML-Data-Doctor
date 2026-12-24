@@ -1,3 +1,4 @@
+import { approve } from "./Setup";
 import { useState, useEffectEvent, useEffect } from "react";
 import { call, type Upload, type Runner, type LibraryItem } from "./client";
 export function Library({
@@ -114,9 +115,11 @@ export function Library({
           </button>
           <button
             type="button"
-            onClick={() => {
+            onClick={async () => {
               if (
-                confirm("Permanently delete the source, history and results?")
+                await approve(
+                  "Permanently delete the source, history and results?",
+                )
               )
                 run("Deleting", async () => {
                   const result = await call<{ cleanupPending?: boolean }>(

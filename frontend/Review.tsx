@@ -1,4 +1,125 @@
-import type { Issue, Profile, Step } from "./client";
+import { actionNames } from "./operations";
+import { useState } from "react";
+import { call, type Issue, type Profile, type Step } from "./client";
+type Evidence = {
+  rows: number;
+  indices: number[];
+  columns: string[];
+  column: string | null;
+  sample: (string | number | null)[][];
+  totalGroups?: number;
+  groups?: number[];
+  kept?: boolean[];
+  low?: number;
+  high?: number;
+  proposed?: number[];
+};
+function Affected({ issue, token }: { issue: Issue; token: string }) {
+  const [data, set] = useState<Evidence>(),
+    [page, move] = useState(0),
+    [error, fail] = useState(""),
+    [busy, wait] = useState(false);
+  async function load(n: number) {
+    wait(true);
+    fail("");
+    try {
+      set(
+        await call<Evidence>("issues/" + issue.id + "/rows?page=" + n, token),
+      );
+      move(n);
+    } catch {
+      fail("Cannot load rows. Reopen the current analysis.");
+    } finally {
+      wait(false);
+    }
+  }
+  return (
+    <details
+      className="evidence"
+      onToggle={(e) => {
+        if (e.currentTarget.open && !data && !busy) void load(0);
+      }}
+    >
+      <summary>View affected rows · {issue.kind}</summary>
+      {busy && <p role="status">Loading records…</p>}
+      {error && <p role="alert">{error}</p>}
+      {data && (
+        <>
+          <p>
+            {issue.reason} · Source indices start at zero. {data.rows} matching{" "}
+            {data.rows === 1 ? "record" : "records"}.
+          </p>
+          {data.groups && (
+            <p>
+              {data.totalGroups} duplicate{" "}
+              {data.totalGroups === 1 ? "group" : "groups"} including the first
+              occurrence. Removal is optional.
+            </p>
+          )}
+          {data.low != null && (
+            <p>
+              IQR boundaries · {data.low.toPrecision(6)} to{" "}
+              {data.high?.toPrecision(6)}. Extremes may be legitimate. Preview
+              again after earlier steps.
+            </p>
+          )}
+          <div className="overflow-auto">
+            <table>
+              <thead>
+                <tr>
+                  <th>Source index</th>
+                  {data.groups && <th>Group / proposal</th>}
+                  {data.proposed && <th>If clipped</th>}
+                  {data.columns.map((c) => (
+                    <th key={c}>{c}</th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody>
+                {data.sample.map((row, i) => (
+                  <tr key={data.indices[i]}>
+                    <th>{data.indices[i]}</th>
+                    {data.groups && (
+                      <td>
+                        {data.groups[i]} · {data.kept?.[i] ? "Keep" : "Remove"}
+                      </td>
+                    )}
+                    {data.proposed && <td>{data.proposed[i]}</td>}
+                    {row.map((v, j) => (
+                      <td key={data.columns[j]}>
+                        {data.column === data.columns[j] ? (
+                          <mark>{v ?? "Missing"}</mark>
+                        ) : (
+                          (v ?? "Missing")
+                        )}
+                      </td>
+                    ))}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          <button
+            type="button"
+            disabled={busy || !page}
+            onClick={() => void load(page - 1)}
+          >
+            Previous
+          </button>{" "}
+          Page {page + 1}{" "}
+          <button
+            type="button"
+            disabled={busy || (page + 1) * 10 >= data.rows}
+            onClick={() => void load(page + 1)}
+          >
+            Next
+          </button>
+        </>
+      )}
+    </details>
+  );
+}
+
 import { available } from "./Preparation";
 
 function category(i: Issue) {
@@ -99,6 +220,7 @@ export function RemainingFindings({ profile }: { profile: Profile }) {
 }
 
 type Props = {
+  token: string;
   profile: Profile;
   steps: Step[];
   dismissed: number[];
@@ -107,6 +229,7 @@ type Props = {
   customize: (column: string, action: string) => void;
 };
 export function Review({
+  token,
   profile,
   steps,
   dismissed,
@@ -135,7 +258,28 @@ export function Review({
       {Array.from(groups, ([section, rows]) => (
         <article key={section} className="issue-group">
           <h3>
-            {section} ({rows.size})
+            {section} ·{" "}
+            {section === "Duplicate rows"
+              ? profile.duplicates +
+                " extra " +
+                (profile.duplicates === 1 ? "row" : "rows")
+              : section === "Missing values"
+                ? profile.missing +
+                  " missing " +
+                  (profile.missing === 1 ? "cell" : "cells") +
+                  " across " +
+                  profile.columns.filter((c) => c.missing).length +
+                  " column" +
+                  (profile.columns.filter((c) => c.missing).length === 1
+                    ? ""
+                    : "s")
+                : section === "Outliers" && profile.outlyingRows
+                  ? profile.outlyingRows +
+                    " distinct IQR " +
+                    (profile.outlyingRows === 1
+                      ? "outlier row"
+                      : "outlier rows")
+                  : rows.size + (rows.size === 1 ? " finding" : " findings")}
           </h3>
           {Array.from(rows, ([key, ids]) => {
             const all = ids.map((id) => profile.issues[id]);
@@ -221,7 +365,11 @@ export function Review({
                             add({ action: i.action, column: i.column })
                           }
                         >
-                          {active ? "In plan" : "Add " + i.action}
+                          {active
+                            ? "In plan"
+                            : i.action === "deduplicate"
+                              ? "Add duplicate removal"
+                              : "Add " + actionNames[i.action]}
                         </button>
                       )}
                       {col?.role === "feature" && !active && (
@@ -243,6 +391,32 @@ export function Review({
                     </>
                   )}
                 </div>
+                {all
+                  .filter(
+                    (x) =>
+                      [
+                        "duplicates",
+                        "outliers",
+                        "missing",
+                        "empty",
+                        "constant",
+                        "single class",
+                        "target copy",
+                        "invalid regression",
+                        "whitespace",
+                        "mixed values",
+                        "numeric text",
+                        "invalid dates",
+                        "inconsistent labels",
+                        "imbalance",
+                        "rare labels",
+                      ].includes(x.kind) ||
+                      x.kind.endsWith(" anomaly") ||
+                      (x.kind === "identifier" && col?.repeated),
+                  )
+                  .map((x) => (
+                    <Affected key={x.id} issue={x} token={token} />
+                  ))}
               </div>
             );
           })}

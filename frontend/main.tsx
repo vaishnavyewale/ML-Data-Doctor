@@ -2,6 +2,7 @@ import { useState, useEffect } from "react";
 import { createRoot } from "react-dom/client";
 import {
   call,
+  type Config,
   type Profile,
   type Upload,
   type Step,
@@ -28,57 +29,9 @@ const Explorer = lazy(() =>
 );
 const Lab = lazy(() => import("./Lab").then((m) => ({ default: m.Lab })));
 
-const actionNames: Record<string, string> = {
-  mean: "Mean fill",
-  median: "Median fill",
-  mode: "Most frequent value",
-  indicator: "Missing indicator",
-  constant: "Constant fill",
-  minmax: "Min-max scaling",
-  robust: "Robust scaling",
-  log: "Log of one plus value",
-  power: "Yeo-Johnson power transform",
-  frequency: "Frequency encoding",
-  rare: "Group rare labels",
-  ordinal: "Ordinal encoding",
-  normalize: "Trim and standardize case",
-  numeric: "Convert to number",
-  clip: "Clip to IQR fences",
-  scale: "Standard scaling",
-  onehot: "One-hot encoding",
-  drop: "Remove column from output",
-  deduplicate: "Remove duplicate rows",
-};
-const actions: Record<string, string> = {
-  mean: "Training average. Sensitive to extreme values.",
-  minmax:
-    "Map the training range to zero through one. New observations can exceed this range.",
-  robust: "Center on the training median and scale by IQR.",
-  log: "Log of one plus a nonnegative value. Changes feature units.",
-  power: "Fit a Yeo-Johnson transformation. Review distribution changes.",
-  frequency:
-    "Replace categories with observed shares. Unseen labels map to zero.",
-  rare: "Group labels below 1% into __OTHER__. May hide subgroups.",
-  constant: "Fill missing entries with a chosen value.",
-  ordinal: "Specify all levels separated by |. Unknown levels map to −1.",
-  median: "Fill gaps with the training median. This may narrow the spread.",
-  mode: "Fill with the most frequent training value. This can amplify the majority.",
-  indicator:
-    "Add a binary flag before filling missing values. It can capture collection bias.",
-  normalize: "Trim whitespace and fold case. Distinct labels may merge.",
-  numeric:
-    "Convert numeric text to floating point. Leading zeros and precision can be lost.",
-  clip: "Cap extremes at training IQR fences. Genuine extremes may matter.",
-  scale:
-    "Standardize using training mean and spread. Helpful for distance models, less interpretable.",
-  onehot:
-    "Expand up to 32 complete training labels. Unseen or missing test labels become all zeros.",
-  drop: "Exclude the column. Check its predictive value first.",
-  deduplicate:
-    "Remove exact training duplicates first. Repeated observations may be valid.",
-};
-const demo =
-  "age,city,visits,renewed\n22,Pune,3,yes\n35,Mumbai,7,no\n,Pune,4,yes\n28,pune,2,no\n28,pune,2,no\n42,Delhi,64,yes\n33,Delhi,5,yes\n31,Mumbai,2,no\n38,Pune,5,no\n25,Delhi,3,yes";
+import { actions, actionNames, groups, demo } from "./operations";
+import { approve, Multi, Eligibility } from "./Setup";
+import { Experiments, History } from "./Experiments";
 function Activity({
   token,
   run,
@@ -86,7 +39,30 @@ function Activity({
   token: string;
   run: import("./client").Runner;
 }) {
-  const [events, set] = useState("");
+  type Event = {
+    kind: string;
+    sequence: number;
+    created: number;
+    payload: {
+      version?: number;
+      model?: string;
+      best?: string;
+      steps?: Step[];
+      valid?: boolean;
+      review?: number;
+    };
+  };
+  const [events, set] = useState<Event[]>();
+  const titles: Record<string, string> = {
+    version: "Version created",
+    evaluation: "Model comparison completed",
+    final: "Reserved test evaluated",
+    drift: "Distribution comparison completed",
+    contract: "Rules approved",
+    validation: "Rules checked",
+    head: "Version restored",
+    retired: "Version retired",
+  };
   return (
     <article>
       <h2>Activity History</h2>
@@ -94,13 +70,38 @@ function Activity({
         type="button"
         onClick={() =>
           run("Loading events", async () =>
-            set(JSON.stringify(await call("events", token), null, 2)),
+            set(await call<Event[]>("events", token)),
           )
         }
       >
         View recent events
       </button>
-      {events && <pre>{events}</pre>}
+      {events?.length === 0 && <p>No saved events yet.</p>}
+      {events?.map((e) => (
+        <details key={e.sequence}>
+          <summary>
+            {new Date(e.created * 1000).toLocaleString()} ·{" "}
+            {titles[e.kind] ?? e.kind}{" "}
+            {e.payload.version != null ? " · v" + e.payload.version : ""}
+          </summary>
+          {e.payload.steps?.map((s) => (
+            <p key={s.action + s.column}>
+              {actionNames[s.action]} · {s.column}
+            </p>
+          ))}
+          {e.payload.best && <p>Best observed mean · {e.payload.best}</p>}
+          {e.payload.valid != null && (
+            <p>{e.payload.valid ? "Passed" : "Violations detected"}</p>
+          )}
+          {e.payload.review != null && (
+            <p>{e.payload.review} features require review</p>
+          )}
+          <details>
+            <summary>Advanced technical details</summary>
+            <pre>{JSON.stringify(e.payload, null, 2)}</pre>
+          </details>
+        </details>
+      ))}
     </article>
   );
 }
@@ -126,7 +127,7 @@ function Navigation({
     "Experiments",
     "Data Changes & Drift",
     "Data Validation Rules",
-    "Background Tasks",
+    "Activity & Tasks",
     "Help",
     "Feature Relationships",
     "Activity History",
@@ -138,7 +139,7 @@ function Navigation({
     ["Data Preparation", [2, 3, 14]],
     ["Compare & export", [4]],
     ["ML Readiness", [5]],
-    ["Advanced Tools", [7, 8, 9, 10, 13]],
+    ["Advanced Tools", [7, 8, 9, 10]],
     ["Help", [11]],
   ];
   const entry = (i: number) => (
@@ -205,42 +206,84 @@ function App() {
     [family, model] = useState("unknown"),
     [role, strategy] = useState(""),
     [roleColumn, assign] = useState(""),
-    [ids, mark] = useState(""),
-    [future, exclude] = useState(""),
-    [preserve, keep] = useState("");
+    [ids, mark] = useState<string[]>([]),
+    [future, exclude] = useState<string[]>([]),
+    [preserve, keep] = useState<string[]>([]);
   const [confirmed, confirmAvailability] = useState(false);
-  const [override, overrideKeys] = useState(""),
+  const [override, overrideKeys] = useState<string[]>([]),
     [seed, setSeed] = useState(42),
     [shuffle, setShuffle] = useState(true),
     [stratify, setStratify] = useState(true);
+  const [excludeLabels, excludeMissing] = useState(false),
+    [dedupe, deduplicate] = useState(false),
+    [custom, customize] = useState(false),
+    [changing, changingSetup] = useState(false),
+    [reuse, reusePlan] = useState(false),
+    [notice, notify] = useState(""),
+    [skipped, skip] = useState<string[]>([]);
+  const [runRevision, refreshRuns] = useState(0);
+  const dirty =
+    !!preview?.ticket ||
+    JSON.stringify(steps) !==
+      JSON.stringify(history.find((v) => v.version === head)?.steps ?? []);
+  async function editSetup() {
+    if (
+      !(await approve(
+        "Update analysis? A new split will use the original data. Saved versions and experiments stay available. You can reuse compatible steps or start fresh. Any unsaved draft will be replaced when you analyze.",
+        "Edit setup",
+      ))
+    )
+      return;
+    changingSetup(true);
+    reusePlan(!!steps.length);
+    go(0);
+    choose("explore");
+    protect("");
+    excludeMissing(false);
+    deduplicate(false);
+    confirmAvailability(false);
+    strategy("");
+    assign("");
+  }
+  function setConfig(cfg: Config) {
+    context(cfg);
+    choose(cfg.task);
+    protect(cfg.target ?? "");
+    split(cfg.holdout || 0.2);
+    customize(!!cfg.holdout && ![0.1, 0.2, 0.25, 0.3].includes(cfg.holdout));
+    setSeed(cfg.seed ?? 42);
+    setShuffle(cfg.shuffle ?? true);
+    setStratify(cfg.stratify ?? true);
+    strategy(cfg.time ? "time" : cfg.group ? "group" : "");
+    assign(cfg.time ?? cfg.group ?? "");
+    mark(cfg.identifiers ?? []);
+    exclude(cfg.unavailable ?? []);
+    keep(cfg.text ?? []);
+    overrideKeys(cfg.feature_overrides ?? []);
+    confirmAvailability(!!cfg.availability_confirmed);
+    detect(cfg.method ?? "iqr");
+    model(cfg.family ?? "unknown");
+    excludeMissing(!!cfg.exclude_missing_target);
+    deduplicate(!!cfg.deduplicate_before_split);
+  }
   function setup() {
     return {
       task,
       seed,
       shuffle,
       stratify,
-      feature_overrides: override
-        .split(",")
-        .map((s) => s.trim())
-        .filter(Boolean),
+      feature_overrides: override,
+      exclude_missing_target: !!target && excludeLabels,
+      deduplicate_before_split: !!target && dedupe,
       target: target || null,
       availability_confirmed: confirmed,
       holdout: target ? holdout : 0,
       method,
       family,
       ...(role && target ? { [role]: roleColumn } : {}),
-      identifiers: ids
-        .split(",")
-        .map((x) => x.trim())
-        .filter(Boolean),
-      unavailable: future
-        .split(",")
-        .map((x) => x.trim())
-        .filter(Boolean),
-      text: preserve
-        .split(",")
-        .map((x) => x.trim())
-        .filter(Boolean),
+      identifiers: ids,
+      unavailable: future,
+      text: preserve,
     };
   }
   function open(v: Upload) {
@@ -249,9 +292,7 @@ function App() {
     activate(v.head);
     record(v.history);
     if (v.settings && v.before) {
-      context(v.settings);
-      choose(v.settings.task);
-      protect(v.settings.target || "");
+      setConfig(v.settings);
       report(v.before);
       select(v.before.columns.find((c) => c.role === "feature")?.name ?? "");
       plan(v.history.find((x) => x.version === v.head)?.steps || []);
@@ -260,14 +301,41 @@ function App() {
   }
   function restore(n: number) {
     run("Restoring", async () => {
-      const r = await call<{ after: Profile; steps: Step[] }>(
-        "restore/" + n,
-        token,
-        {},
+      if (
+        dirty &&
+        !(await approve(
+          "Restore this version and replace the unsaved draft? Saved versions remain available.",
+          "Restore version",
+        ))
+      )
+        return;
+      const r = await call<{
+        before: Profile;
+        settings: Config;
+        after: Profile;
+        steps: Step[];
+      }>("restore/" + n, token, {});
+      setConfig(r.settings);
+      report(r.before);
+      reject([]);
+      skip([]);
+      select(r.before.columns.find((c) => c.role === "feature")?.name ?? "");
+      pick("");
+      save((prev) =>
+        prev
+          ? {
+              ...prev,
+              head: n,
+              settings: r.settings,
+              before: r.before,
+              after: n ? r.after : undefined,
+            }
+          : prev,
       );
       activate(n);
       plan(r.steps);
       show(n ? { after: r.after, ticket: "" } : undefined);
+      notify("Version restored.");
     });
   }
   useEffect(() => {
@@ -292,9 +360,18 @@ function App() {
   }, []);
   async function run(label: string, fn: () => Promise<void>) {
     wait(label);
+    notify("");
     fail("");
     try {
       await fn();
+      const messages: Record<string, string> = {
+        "Checking rules": "Validation complete.",
+        "Comparing folds": "Cross-validation complete.",
+        Queuing: "Task queued.",
+        Retiring: "Version retired.",
+        "Evaluating test": "Final test complete.",
+      };
+      if (messages[label]) notify(messages[label]);
     } catch (e) {
       fail(e instanceof Error ? e.message : "Request failed");
     } finally {
@@ -408,6 +485,14 @@ function App() {
               type="button"
               onClick={() =>
                 run("Signing out", async () => {
+                  if (
+                    dirty &&
+                    !(await approve(
+                      "Sign out and discard unsaved changes?",
+                      "Sign out",
+                    ))
+                  )
+                    return;
                   if (token) await call("session", token);
                   await call("logout", "", {});
                   location.reload();
@@ -423,6 +508,14 @@ function App() {
               disabled={!!busy}
               onClick={() =>
                 run("Closing", async () => {
+                  if (
+                    dirty &&
+                    !(await approve(
+                      "Close and discard unsaved changes?",
+                      "Close dataset",
+                    ))
+                  )
+                    return;
                   try {
                     await call("session", token);
                   } finally {
@@ -438,6 +531,11 @@ function App() {
       </header>
       <main className="wrap">
         {error && <div role="alert">{error}</div>}
+        {notice && (
+          <p role="status" className="plan-status">
+            {notice}
+          </p>
+        )}
         {busy && <div role="status">{busy}…</div>}
         <fieldset disabled={!!busy || !info} className="min-w-0 space-y-5">
           {!source ? (
@@ -512,7 +610,7 @@ function App() {
                 </article>
               </div>
             </>
-          ) : !p ? (
+          ) : !p || changing ? (
             <article className="max-w-2xl mx-auto mt-12 space-y-4">
               <small>SET UP ANALYSIS</small>
               <h2>{file}</h2>
@@ -539,11 +637,39 @@ function App() {
               </label>
               {task !== "explore" ? (
                 <>
+                  <p>
+                    Review missing values and duplicates before prediction. You
+                    can also proceed directly to setup. Past cleaning outside
+                    this application cannot be verified.
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      choose("explore");
+                      protect("");
+                    }}
+                  >
+                    Review &amp; Clean Data
+                  </button>{" "}
+                  <button
+                    type="button"
+                    onClick={() => document.getElementById("target")?.focus()}
+                  >
+                    Continue to ML Setup
+                  </button>
                   <label>
                     Target
                     <select
+                      id="target"
                       value={target}
-                      onChange={(e) => protect(e.target.value)}
+                      onChange={(e) => {
+                        const c = e.target.value;
+                        protect(c);
+                        excludeMissing(false);
+                        deduplicate(false);
+                        exclude(future.filter((n) => n !== c));
+                        keep(preserve.filter((n) => n !== c));
+                      }}
                     >
                       <option value="">Choose outcome</option>
                       {source.columns.map((c) => (
@@ -551,60 +677,90 @@ function App() {
                       ))}
                     </select>
                   </label>
+                  {target && (
+                    <Eligibility
+                      key={target}
+                      token={token}
+                      target={target}
+                      exclude={excludeLabels}
+                      dedupe={dedupe}
+                      change={excludeMissing}
+                      remove={deduplicate}
+                      back={() => {
+                        choose("explore");
+                        protect("");
+                      }}
+                    />
+                  )}
                   <label>
-                    Holdout
+                    Train/Test Split
                     <select
-                      value={holdout}
-                      onChange={(e) => split(+e.target.value)}
+                      value={custom ? "custom" : holdout}
+                      onChange={(e) => {
+                        customize(e.target.value === "custom");
+                        if (e.target.value !== "custom")
+                          split(Number(e.target.value));
+                      }}
                     >
-                      {[0.1, 0.2, 0.25, 0.3].map((x) => (
-                        <option key={x} value={x}>
-                          {x * 100}%
+                      {[0.2, 0.3, 0.1, 0.25].map((n) => (
+                        <option key={n} value={n}>
+                          {100 - n * 100}% training / {n * 100}% test
                         </option>
                       ))}
+                      <option value="custom">Custom</option>
                     </select>
                   </label>
-                  <label>
-                    Custom test fraction
-                    <input
-                      type="number"
-                      min="0.01"
-                      max="0.5"
-                      step="0.01"
-                      value={holdout}
-                      onChange={(e) => split(+e.target.value)}
-                    />
-                  </label>
-                  <label>
-                    Random seed
-                    <input
-                      type="number"
-                      min="0"
-                      max="2147483647"
-                      value={seed}
-                      onChange={(e) => setSeed(+e.target.value)}
-                    />
-                  </label>
-                  {!role && (
+                  {custom && (
                     <label>
+                      Custom test percentage
                       <input
-                        type="checkbox"
-                        checked={shuffle}
-                        onChange={(e) => setShuffle(e.target.checked)}
-                      />{" "}
-                      Shuffle before splitting
+                        type="number"
+                        min="1"
+                        max="50"
+                        value={holdout * 100}
+                        onChange={(e) => split(+e.target.value / 100)}
+                      />
                     </label>
                   )}
-                  {!role && shuffle && task === "classification" && (
+                  <details>
+                    <summary>Split details · seed {seed}</summary>
+                    <p>
+                      The seed reproduces random assignments. Random splits mix
+                      independent rows. Stratification preserves class
+                      proportions. For repeated people or time series choose a
+                      group or chronological key under Model context below.
+                    </p>
                     <label>
+                      Random seed
                       <input
-                        type="checkbox"
-                        checked={stratify}
-                        onChange={(e) => setStratify(e.target.checked)}
-                      />{" "}
-                      Preserve class proportions
+                        type="number"
+                        min="0"
+                        max="2147483647"
+                        value={seed}
+                        onChange={(e) => setSeed(+e.target.value)}
+                      />
                     </label>
-                  )}
+                    {!role && (
+                      <label>
+                        <input
+                          type="checkbox"
+                          checked={shuffle}
+                          onChange={(e) => setShuffle(e.target.checked)}
+                        />{" "}
+                        Shuffle before splitting
+                      </label>
+                    )}
+                    {!role && shuffle && task === "classification" && (
+                      <label>
+                        <input
+                          type="checkbox"
+                          checked={stratify}
+                          onChange={(e) => setStratify(e.target.checked)}
+                        />{" "}
+                        Preserve class proportions
+                      </label>
+                    )}
+                  </details>
                   <label>
                     Feature provenance
                     <select
@@ -621,9 +777,11 @@ function App() {
                     </select>
                   </label>
                   <p>
-                    Training rows determine fitted parameters. Cross-validation
-                    splits training again. The test partition stays reserved for
-                    independent assessment.
+                    Use only predictors available when a prediction would be
+                    made. Exclude future information. Training rows determine
+                    fitted parameters. Cross-validation splits training again.
+                    The test partition stays reserved for independent
+                    assessment.
                   </p>
                 </>
               ) : (
@@ -676,37 +834,36 @@ function App() {
                           ))}
                         </select>
                       </label>
-                      <label>
-                        Unavailable at prediction · comma list
-                        <input
-                          value={future}
-                          onChange={(e) => exclude(e.target.value)}
-                        />
-                      </label>
+                      <Multi
+                        title="Unavailable at prediction"
+                        names={features}
+                        values={future}
+                        change={exclude}
+                      />
                     </>
                   )}
-                  <label>
-                    Identifiers · comma list
-                    <input value={ids} onChange={(e) => mark(e.target.value)} />
-                  </label>
-                  <label>
-                    Override inferred identifiers (comma-separated names)
-                    <input
-                      value={override}
-                      onChange={(e) => overrideKeys(e.target.value)}
-                    />
-                    <small>
-                      Only override a false detection. Training on keys can leak
-                      identity. Numeric conversion can discard padding.
-                    </small>
-                  </label>
-                  <label>
-                    Keep as text · comma list
-                    <input
-                      value={preserve}
-                      onChange={(e) => keep(e.target.value)}
-                    />
-                  </label>
+                  <Multi
+                    title="Identifiers"
+                    names={features}
+                    values={ids}
+                    change={mark}
+                  />
+                  <Multi
+                    title="Override inferred identifiers"
+                    names={source.columns}
+                    values={override}
+                    change={overrideKeys}
+                  />
+                  <small>
+                    Only override a false detection. Training on keys can leak
+                    identity and discard padding.
+                  </small>
+                  <Multi
+                    title="Keep as text"
+                    names={features}
+                    values={preserve}
+                    change={keep}
+                  />
                   <label>
                     Outlier review
                     <select
@@ -720,26 +877,94 @@ function App() {
                   </label>
                 </div>
               </details>
+              {changing && (
+                <div>
+                  {!!steps.length && (
+                    <label className="choice">
+                      <input
+                        type="checkbox"
+                        checked={reuse}
+                        onChange={(e) => reusePlan(e.target.checked)}
+                      />
+                      Reuse compatible steps and refit on training rows. Clear
+                      to start fresh.
+                    </label>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setConfig(settings as Config);
+                      changingSetup(false);
+                    }}
+                  >
+                    Cancel setup changes
+                  </button>
+                </div>
+              )}
               <button
                 type="button"
                 className="primary"
                 disabled={
-                  task !== "explore" && (!target || (!!role && !roleColumn))
+                  task !== "explore" &&
+                  (!target ||
+                    holdout <= 0 ||
+                    holdout > 0.5 ||
+                    (!!role && !roleColumn))
                 }
                 onClick={() =>
                   run("Profiling", async () => {
                     if (
-                      override.trim() &&
-                      !window.confirm(
+                      override.length > 0 &&
+                      !(await approve(
                         "Allow these columns as features? Verify they are measurements, not record keys.",
-                      )
+                      ))
                     )
                       return;
                     const analysis = await call<Profile>(
-                      "analyze",
+                      changing ? "change-analysis" : "analyze",
                       token,
                       setup(),
                     );
+                    const kept: Step[] = [],
+                      omissions: string[] = [];
+                    if (changing && reuse)
+                      for (const step of steps) {
+                        if (
+                          available(
+                            analysis,
+                            kept,
+                            step.column ?? "",
+                            step.action,
+                          )
+                        )
+                          kept.push(step);
+                        else
+                          omissions.push(
+                            actionNames[step.action] +
+                              " / " +
+                              (step.column ?? "rows") +
+                              (step.column === target
+                                ? " cannot transform the target"
+                                : " is incompatible with the new training data or role"),
+                          );
+                      }
+                    skip(omissions);
+                    plan(kept);
+                    show(undefined);
+                    activate(0);
+                    reject([]);
+                    pick("");
+                    setEditing(null);
+                    parameterize("");
+                    changingSetup(false);
+                    go(0);
+                    save({
+                      ...source,
+                      head: 0,
+                      before: analysis,
+                      after: undefined,
+                      settings: setup(),
+                    });
                     report(analysis);
                     context(setup());
                     select(
@@ -766,6 +991,18 @@ function App() {
                 </small>
                 <h1>{file}</h1>
               </div>
+              {target && (
+                <p>
+                  {p.rows} training · {p.heldOut} test · {p.unlabelled || 0}{" "}
+                  unlabelled and {p.duplicatesExcluded || 0} duplicates
+                  excluded. {p.readiness.strategy} split.
+                </p>
+              )}
+              {!!skipped.length && (
+                <p className="warning">
+                  Skipped during reuse · {skipped.join(". ")}
+                </p>
+              )}
               <Navigation
                 tab={tab}
                 findings={Array.from(groupIssues(p).values()).reduce(
@@ -780,8 +1017,8 @@ function App() {
                   fail("");
                 }}
               />
-              {[2, 3, 14, 5, 7, 10].includes(tab) && (
-                <details open={!target && [7, 10].includes(tab)}>
+              {[0, 2, 3, 14, 5, 7, 10].includes(tab) && (
+                <details open>
                   <summary>
                     ML objective · {task} {target} · {p.rows} training /{" "}
                     {p.heldOut} held out
@@ -795,63 +1032,76 @@ function App() {
                     Split changes require a fresh analysis of the original
                     records.
                   </p>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      if (
-                        !window.confirm(
-                          user
-                            ? "Create a new library copy from the original upload? Saved versions remain unchanged. The current draft will close."
-                            : "Start again from the original rows? This closes the current guest versions and draft.",
-                        )
-                      )
-                        return;
-                      run("Preparing original data", async () => {
-                        const fresh = await call<Upload>(
-                          "fresh-analysis",
-                          token,
-                          {},
-                        );
-                        await call("session", token);
-                        report(undefined);
-                        show(undefined);
-                        record([]);
-                        plan([]);
-                        reject([]);
-                        go(0);
-                        choose("explore");
-                        protect("");
-                        strategy("");
-                        assign("");
-                        confirmAvailability(false);
-                        mark("");
-                        overrideKeys("");
-                        exclude("");
-                        keep("");
-                        parameterize("");
-                        pick("");
-                        context({});
-                        ask("");
-                        reply("");
-                        open(fresh);
-                      });
-                    }}
-                  >
-                    Configure a new objective
+                  <button type="button" onClick={editSetup}>
+                    Edit setup
                   </button>
                 </details>
               )}
               {tab === 12 && <Relationships p={p} token={token} run={run} />}
+              {[10, 13].includes(tab) && (
+                <div className="flex gap-2">
+                  <button
+                    type="button"
+                    aria-pressed={tab === 10}
+                    onClick={() => go(10)}
+                  >
+                    Running Tasks
+                  </button>
+                  <button
+                    type="button"
+                    disabled={!user}
+                    aria-pressed={tab === 13}
+                    onClick={() => go(13)}
+                  >
+                    Activity History
+                  </button>
+                </div>
+              )}
               {tab === 13 && <Activity token={token} run={run} />}
-              {tab === 5 && (
-                <Readiness
-                  p={head && preview && !preview.ticket ? preview.after : p}
+              {tab === 7 && (
+                <Experiments
+                  changed={() => refreshRuns((v) => v + 1)}
+                  key={head}
+                  token={token}
+                  run={run}
+                  history={history}
+                  head={head}
+                  dirty={dirty}
+                  visit={go}
+                  config={settings as Config}
+                  p={p}
                 />
               )}
+              {(tab === 7 || tab === 4) && !!history.length && (
+                <History
+                  key={String(head) + "-" + runRevision}
+                  sourceRows={source.rows}
+                  visit={go}
+                  token={token}
+                  head={head}
+                  run={run}
+                  history={history}
+                />
+              )}
+              {tab === 5 && (
+                <p>
+                  Assessing{" "}
+                  {head ? "applied version " + head : "original training rows"}{" "}
+                  ·{" "}
+                  <button type="button" onClick={() => go(2)}>
+                    Review issues
+                  </button>{" "}
+                  <button type="button" onClick={() => go(3)}>
+                    Prepare features
+                  </button>
+                </p>
+              )}
+              {tab === 5 && <Readiness p={head ? (source.after ?? p) : p} />}
               {tab === 6 && <Explorer token={token} run={run} />}
-              {tab >= 7 && tab <= 10 && (
+              {tab >= 8 && tab <= 10 && (
                 <Lab
                   key={tab}
+                  file={file}
                   token={token}
                   user={user}
                   id={source.id}
@@ -928,6 +1178,7 @@ function App() {
                     </article>
                   )}
                   <Review
+                    token={token}
                     profile={p}
                     steps={steps}
                     dismissed={rejected}
@@ -1025,11 +1276,20 @@ function App() {
                           }}
                         >
                           <option value="">Choose an operation</option>
-                          {allowed.map((a) => (
-                            <option key={a} value={a}>
-                              {actionNames[a]}
-                            </option>
-                          ))}
+                          {Object.entries(groups).map(
+                            ([group, keys]) =>
+                              keys.some((k) => allowed.includes(k)) && (
+                                <optgroup key={group} label={group}>
+                                  {keys
+                                    .filter((k) => allowed.includes(k))
+                                    .map((k) => (
+                                      <option key={k} value={k}>
+                                        {actionNames[k]}
+                                      </option>
+                                    ))}
+                                </optgroup>
+                              ),
+                          )}
                         </select>
                       </label>
                       {!allowed.length && (
@@ -1213,9 +1473,9 @@ function App() {
                             run("Applying", async () => {
                               if (
                                 needsReview &&
-                                !window.confirm(
+                                !(await approve(
                                   "Apply these potentially lossy changes to a new version? Cancel to revise your plan.",
-                                )
+                                ))
                               )
                                 return;
                               const versions = await call<Version[]>(
@@ -1224,9 +1484,17 @@ function App() {
                                 {},
                                 preview.ticket,
                               );
+                              save({
+                                ...source,
+                                head: versions[versions.length - 1].version,
+                                history: versions,
+                                after: preview.after,
+                              });
                               record(versions);
+                              plan(versions[versions.length - 1].steps);
                               activate(versions[versions.length - 1].version);
                               show({ ...preview, ticket: "" });
+                              notify("Version saved.");
                             })
                           }
                         >
@@ -1342,9 +1610,9 @@ function App() {
                             !history.some((h) => h.parent === v.version) && (
                               <button
                                 type="button"
-                                onClick={() => {
+                                onClick={async () => {
                                   if (
-                                    confirm(
+                                    await approve(
                                       "Remove this saved version from navigation? It cannot be restored from the workspace afterward.",
                                     )
                                   )
@@ -1369,7 +1637,10 @@ function App() {
                           </time>{" "}
                           · v{v.version} · {v.rows} rows · {v.score}/100 ·{" "}
                           {v.steps
-                            .map((x) => x.action + " " + (x.column ?? ""))
+                            .map(
+                              (x) =>
+                                actionNames[x.action] + " " + (x.column ?? ""),
+                            )
                             .join(", ") || "Unchanged"}
                         </p>
                       ))}

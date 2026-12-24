@@ -5,7 +5,7 @@
   "scripts": {
     "test": "playwright test",
     "unit": "vitest run summary.test.tsx",
-    "lint": "biome lint main.tsx Library.tsx Lab.tsx Profile.tsx client.ts vite.config.ts playwright.config.ts workflow.spec.ts platform.spec.ts summary.test.tsx",
+    "lint": "biome lint Experiments.tsx Setup.tsx operations.ts Review.tsx Comparison.tsx Preparation.tsx Visuals.tsx Relationships.tsx Help.tsx demo/demo.tsx demo/check.mjs main.tsx Library.tsx Lab.tsx Profile.tsx client.ts vite.config.ts playwright.config.ts workflow.spec.ts platform.spec.ts summary.test.tsx",
     "build": "tsc && vite build",
     "dev": "vite"
   },

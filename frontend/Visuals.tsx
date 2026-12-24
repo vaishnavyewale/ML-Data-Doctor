@@ -54,7 +54,12 @@ export function Box({ stats: s }: { stats: Record<string, number> }) {
   const keys = ["min", "25%", "50%", "75%", "max"];
   if (!keys.every((k) => Number.isFinite(s[k])) || s.min === s.max) return null;
   const pos = (k: string) => 5 + (90 * (s[k] - s.min)) / (s.max - s.min);
-  const text = keys.map((k) => k + " " + fmt(s[k])).join(" / ");
+  const text = keys
+    .map(
+      (k, i) =>
+        ["Minimum", "Q1", "Median", "Q3", "Maximum"][i] + " " + fmt(s[k]),
+    )
+    .join(" / ");
   return (
     <figure>
       <h3>Box plot · full range</h3>

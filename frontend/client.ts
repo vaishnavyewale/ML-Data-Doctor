@@ -15,6 +15,9 @@ export type Issue = {
   action: string | null;
 };
 export type Profile = {
+  outlyingRows?: number;
+  unlabelled?: number;
+  duplicatesExcluded?: number;
   sampleIds: number[];
   changes?: {
     row: string;
@@ -40,6 +43,9 @@ export type Profile = {
   affected?: number;
   removed?: number;
   readiness: {
+    unusable?: string[];
+    needsEncoding?: string[];
+    featureCount?: number;
     status: string;
     score: number | null;
     classes?: Record<string, number>;
@@ -83,7 +89,33 @@ export type Profile = {
     bins: [string, number][];
   }[];
 };
+export type Config = {
+  task: string;
+  target: string | null;
+  seed?: number;
+  holdout?: number;
+  identifiers?: string[];
+  unavailable?: string[];
+  feature_overrides?: string[];
+  text?: string[];
+  time?: string;
+  group?: string;
+  shuffle?: boolean;
+  stratify?: boolean;
+  availability_confirmed?: boolean;
+  method?: string;
+  family?: string;
+  exclude_missing_target?: boolean;
+  deduplicate_before_split?: boolean;
+};
 export type Version = {
+  trainingRows?: number;
+  testingRows?: number;
+  initialScore?: number;
+  input?: Record<string, string>;
+  output?: Record<string, string>;
+  settings?: Config;
+  affected?: number;
   created: number;
   parent: number;
   version: number;
@@ -96,7 +128,7 @@ export type Upload = {
   name: string;
   head: number;
   history: Version[];
-  settings?: { task: string; target: string | null };
+  settings?: Config;
   before?: Profile;
   after?: Profile;
   token: string;

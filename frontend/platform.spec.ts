@@ -52,13 +52,42 @@ test("library, analysis, version, evaluation, drift and contracts", async ({
   await button("Experiments").click();
   await button("Compare models").click();
   await expect(button("Evaluation PDF")).toBeVisible({ timeout: 20000 });
+  await expect(
+    page.getByText(/Best observed mean|Recommended model/).first(),
+  ).toBeVisible();
+  await page.getByLabel("Final model").selectOption("0");
+  await button("Evaluate on reserved test").click();
+  await page
+    .getByRole("dialog")
+    .getByRole("button", { name: "Evaluate selected model" })
+    .click();
+  const score = page
+    .getByRole("heading", { name: /Final test · Logistic Regression/ })
+    .locator("..");
+  await expect(score).toContainText(/Accuracy [0-9].*Macro precision/);
+  await expect(score).not.toContainText("MAE");
+  await score.screenshot({ path: info.outputPath("final-test.png") });
+  await page.screenshot({
+    path: info.outputPath("experiments.png"),
+    fullPage: true,
+  });
+  await page.getByLabel("Cross-validation folds").selectOption("2");
+  await expect(page.getByText(/Settings changed/)).toBeVisible();
   await button("Data Changes & Drift").click();
   await button("Measure drift").click();
   await expect(button("Drift PDF")).toBeVisible();
   await button("Data Validation Rules").click();
-  await button("Approve and validate").click();
+  await expect(page.getByRole("checkbox", { name: "Enable x" })).toBeChecked();
+  await page.getByLabel("Allow missing values").check();
+  await page.getByLabel("Maximum missing values (%)").fill("12.5");
+  await expect(page.getByLabel("Contract", { exact: true })).toHaveValue(
+    /"missing": 0.125/,
+  );
+  await button("Validate dataset").click();
+  await expect(page.getByText(/rules passed/)).toBeVisible();
+  await button("Save approved rules").click();
   await expect(page.getByText("Contract passed")).toBeVisible();
-  await button("Background Tasks").click();
+  await button("Activity & Tasks").click();
   await button("Queue task").click();
   await expect(button("Inspect")).toBeVisible({ timeout: 20000 });
   await button("Inspect").click();
@@ -77,16 +106,18 @@ test("library, analysis, version, evaluation, drift and contracts", async ({
   expect(pdf.subarray(0, 5).toString()).toBe("%PDF-");
   expect(pdf.toString("latin1").trimEnd().endsWith("%%EOF")).toBe(true);
   await button("Experiments").click();
-  await page.locator("summary").filter({ hasText: "ML objective" }).click();
-  page.once("dialog", async (dialog) => {
-    expect(dialog.message()).toContain("new library copy");
-    await dialog.accept();
-  });
-  await button("Configure a new objective").click();
+  await button("Edit setup").click();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog).toContainText(
+    "Saved versions and experiments stay available",
+  );
+  await dialog.getByRole("button", { name: "Edit setup" }).click();
   await expect(page.getByLabel("Objective")).toHaveValue("explore");
   await page.getByLabel("Objective").selectOption("regression");
   await page.getByLabel("Target").selectOption("x");
-  await page.getByLabel("Custom test fraction").fill("0.25");
+  await expect(page.getByLabel("Custom test percentage")).toHaveCount(0);
+  await page.getByLabel("Train/Test Split").selectOption("custom");
+  await page.getByLabel("Custom test percentage").fill("25");
   await page.getByText(/Analyze dataset/).click();
   await expect(page.getByText(/20 rows held out/)).toBeVisible();
 });

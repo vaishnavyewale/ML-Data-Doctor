@@ -16,17 +16,20 @@ test("sample, columns, dismissal, preview and export", async ({
   await page.getByRole("button", { name: /city/ }).click();
   await expect(page.getByText("Most Common Values")).toBeVisible();
   await page.getByText(/Review Issues ·/).click();
+  await page.getByText("View affected rows · duplicates").click();
+  await expect(page.getByText("1 · Keep")).toBeVisible();
+  await expect(page.getByText("1 · Remove")).toBeVisible();
   await page.getByText("Dismiss").first().click();
   await page.getByText("Restore suggestion").click();
-  await page.getByText("Add median").click();
-  await page.getByText("Add deduplicate").click();
+  await page.getByText("Add Median fill").click();
+  await page.getByText("Add duplicate removal").click();
   await page.getByText(/View plan/).click();
   await page.getByText(/Preview changes →/).click();
-  page.once("dialog", async (dialog) => {
-    expect(dialog.message()).toContain("lossy");
-    await dialog.accept();
-  });
   await page.getByText("Apply changes").click();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog).toContainText("lossy");
+  await dialog.getByRole("button", { name: "Confirm" }).click();
+
   const download = page.waitForEvent("download");
   await page.getByText("clean.csv").click();
   const text = await readFile(await (await download).path(), "utf8");
@@ -92,6 +95,8 @@ test("protected keys, clip review and training charts", async ({
   await page.getByRole("button", { name: "Feature Relationships" }).click();
   await page.getByRole("button", { name: "Draw chart" }).click();
   await expect(page.getByText(/98 complete training rows/)).toBeVisible();
+  await expect(page.getByLabel("Right Y for lines")).toHaveCount(0);
+  await page.getByLabel("Chart type").selectOption("line");
   await page.getByLabel("Right Y for lines").selectOption("salary");
   await page.getByRole("button", { name: "Draw chart" }).click();
   await expect(page.getByText(/25 plotted points/)).toBeVisible();
@@ -107,7 +112,7 @@ test("protected keys, clip review and training charts", async ({
     path: info.outputPath("issues.png"),
     fullPage: true,
   });
-  await page.getByText("Add clip", { exact: true }).click();
+  await page.getByText("Add Clip to IQR fences", { exact: true }).click();
   await page.getByText(/View plan/).click();
   await expect(
     page.getByRole("option", { name: "employee_id · identifier", exact: true }),
@@ -126,11 +131,12 @@ test("protected keys, clip review and training charts", async ({
   await expect(
     page.getByRole("heading", { name: "Distribution changes" }),
   ).toBeVisible();
-  page.once("dialog", async (dialog) => {
-    expect(dialog.message()).toContain("lossy");
-    await dialog.dismiss();
-  });
   await page.getByText("Apply changes").click();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog).toContainText("lossy");
+  await dialog.getByRole("button", { name: "Cancel" }).click();
+  await expect(page.getByText("Version saved.")).toHaveCount(0);
+
   await expect(page.getByText("Proposed result")).toBeVisible();
   await page.getByText(/Keep extremes/).click();
   await expect(page.getByText(/No steps selected/)).toBeVisible();
@@ -153,7 +159,7 @@ test("keyboard navigation and compact layout", async ({ page }, info) => {
     page.getByRole("button", { name: /Review Issues/ }),
   ).toBeFocused();
   await page.keyboard.press("Enter");
-  await expect(page.getByText("Add median")).toBeVisible();
+  await expect(page.getByText("Add Median fill")).toBeVisible();
   await page.screenshot({
     path: info.outputPath("issues-mobile.png"),
     fullPage: true,
@@ -161,4 +167,103 @@ test("keyboard navigation and compact layout", async ({ page }, info) => {
   expect(
     await page.evaluate(() => document.documentElement.scrollWidth),
   ).toBeLessThanOrEqual(390);
+});
+
+test("numeric equality, strings and actionable filters", async ({ page }) => {
+  await page.goto("/");
+  await page.locator("input[type=file]").setInputFiles({
+    name: "filter.csv",
+    mimeType: "text/csv",
+    buffer: Buffer.from(
+      "employee_id,age\n00025,25\n00002,25.0\n00003,-2.5\n00004,\n00005,25\n00006,25\n",
+    ),
+  });
+  await page.getByText(/Analyze dataset/).click();
+  await page.getByRole("button", { name: "Data Table" }).click();
+  const filter = async (
+    column: string,
+    op: string,
+    q: string,
+    count: number,
+  ) => {
+    await page.getByLabel("Filter column").selectOption(column);
+    await page.getByLabel("Condition").selectOption(op);
+    await page.getByLabel("Search value").fill(q);
+    await page.getByRole("button", { name: "Filter rows" }).click();
+    await expect(
+      page.getByText(
+        new RegExp(count + " matching row" + (count === 1 ? "" : "s") + "$"),
+      ),
+    ).toBeVisible();
+  };
+  await filter("age", "equals", "25", 4);
+  await filter("age", "equals", "25.0", 4);
+  await filter("age", "contains", "00025", 0);
+  await filter("employee_id", "equals", "00025", 1);
+  await filter("employee_id", "equals", "25", 0);
+  await page.getByLabel("Filter column").selectOption("age");
+  await page.getByLabel("Search value").fill("invalid");
+  await page.getByRole("button", { name: "Filter rows" }).click();
+  await expect(page.getByText(/finite numbers/)).toBeVisible();
+});
+
+test("resolve missing targets and refit a reused recipe without copying", async ({
+  page,
+}) => {
+  await page.goto("/");
+  await page.locator("input[type=file]").setInputFiles({
+    name: "salary.csv",
+    mimeType: "text/csv",
+    buffer: Buffer.from(
+      "employee_id,years,salary\n" +
+        Array.from({ length: 41 }, (_, i) =>
+          [String(i).padStart(5, "0"), i, i === 2 ? "" : 500 + i * i].join(","),
+        ).join("\n"),
+    ),
+  });
+  await page.getByText(/Analyze dataset/).click();
+  await page.getByText(/Review Issues \u00b7/).click();
+  await page.getByText("Add Median fill").click();
+  await page.getByRole("button", { name: "Edit setup" }).click();
+  await page
+    .getByRole("dialog")
+    .getByRole("button", { name: "Edit setup" })
+    .click();
+  await page.getByLabel("Objective").selectOption("regression");
+  await page
+    .getByRole("combobox", { name: "Target", exact: true })
+    .selectOption("salary");
+  await expect(page.getByText(/1 row has no value/)).toBeVisible();
+  await page.getByText("View affected rows", { exact: true }).click();
+  await expect(page.getByText(/Source indices .*2/)).toBeVisible();
+  await page.getByLabel("Exclude missing targets and continue").check();
+  await page.getByText(/Analyze dataset/).click();
+  await expect(
+    page.getByText(/32 training \u00b7 8 test \u00b7 1 unlabelled/),
+  ).toBeVisible();
+  await expect(page.getByText(/cannot transform the target/)).toBeVisible();
+  await page.getByRole("button", { name: "Experiments" }).click();
+  await expect(
+    page.getByRole("button", { name: "Compare models" }),
+  ).toBeDisabled();
+  const button = (name: string) =>
+    page.getByRole("button", { name, exact: true });
+  await button("Processing Plan").click();
+  await page.getByText(/Preview changes →/).click();
+  await button("Apply changes").click();
+  await button("Experiments").click();
+  await button("Compare models").click();
+  await expect(button("Evaluation PDF")).toBeVisible({ timeout: 20000 });
+  await expect(page.getByText(/Confusion matrix/i)).toHaveCount(0);
+  await page.getByLabel("Final model").selectOption("0");
+  await button("Evaluate on reserved test").click();
+  await page
+    .getByRole("dialog")
+    .getByRole("button", { name: "Evaluate selected model" })
+    .click();
+  const result = page
+    .getByRole("heading", { name: /Final test · Linear Regression/ })
+    .locator("..");
+  await expect(result).toContainText(/MAE [0-9].*RMSE/);
+  await expect(result).not.toContainText("Accuracy");
 });

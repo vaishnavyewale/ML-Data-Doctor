@@ -43,6 +43,9 @@ export function Relationships({
     pairs.some((t) => t.pearson !== undefined && t.columns.includes(c)),
   );
   const groups = [...new Set(data?.points.map((r) => String(r[2])))];
+  const pointKeys = new Map(
+    data?.points.map((r, index) => [r, "point-" + index]),
+  );
   const pick = (
     label: string,
     v: string,
@@ -55,6 +58,7 @@ export function Relationships({
         value={v}
         onChange={(e) => {
           set(e.target.value);
+          if (set === F) return;
           D(undefined);
           F("");
         }}
@@ -124,7 +128,9 @@ export function Relationships({
                                 ")",
                         }}
                       >
-                        {v?.toFixed(2)}
+                        {v === undefined
+                          ? "—"
+                          : (Math.abs(v) < 0.005 ? 0 : v).toFixed(2)}
                       </td>
                     );
                   })}
@@ -134,18 +140,45 @@ export function Relationships({
           </table>
         </div>
       )}
+      {!!axes.length && (
+        <p>
+          Correlation legend · amber −1 (negative), neutral 0, teal +1
+          (positive). Deeper color means stronger association.
+        </p>
+      )}
       {cols.length < 2 ? (
         <p>Choose a dataset with at least two numeric input features.</p>
       ) : (
         <>
           <h3>{z ? "Dual-axis line chart" : "Scatter plot"}</h3>
           <div className="grid sm:grid-cols-3 gap-3">
-            {pick("Ordered X", x, X, cols)}
+            <label>
+              Chart type
+              <select
+                value={z ? "line" : "scatter"}
+                onChange={(e) => {
+                  Z(
+                    e.target.value === "line"
+                      ? (cols.find((c) => c !== x && c !== y) ?? "")
+                      : "",
+                  );
+                  G("");
+                  D(undefined);
+                  F("");
+                }}
+              >
+                <option value="scatter">Scatter plot</option>
+                <option value="line" disabled={cols.length < 3}>
+                  Dual-axis line
+                </option>
+              </select>
+            </label>
+            {pick(z ? "Ordered X" : "X axis", x, X, cols)}
             {pick("Left Y", y, Y, cols)}
-            {pick("Right Y for lines", z, Z, [
-              "",
-              ...cols.filter((c) => c !== x && c !== y),
-            ])}
+            {z &&
+              pick("Right Y for lines", z, Z, [
+                ...cols.filter((c) => c !== x && c !== y),
+              ])}
             {z
               ? pick("Aggregate repeated X", agg, A, ["mean", "median", "sum"])
               : pick("Group by", group, G, [
@@ -160,7 +193,7 @@ export function Relationships({
           </div>
           <p>
             {z
-              ? "Choose an ordered measurement for X. Each line uses its own scale in the original column units. Matching slopes can be misleading."
+              ? "Choose an ordered measurement for X. Each line uses its own scale in the original column units. Matching slopes can be misleading. Sum also reflects the number of observations at each X."
               : "Up to 500 complete training points, sampled with a fixed seed. Choose a category with at most ten levels for grouping."}
           </p>
           <button
@@ -303,7 +336,30 @@ export function Relationships({
               )}
               <details>
                 <summary>Chart values in axis order</summary>
-                <pre>{JSON.stringify(data.points, null, 2)}</pre>
+                <div className="overflow-auto max-h-80">
+                  <table>
+                    <thead>
+                      <tr>
+                        <th>{x}</th>
+                        <th>{y}</th>
+                        {(z || group) && <th>{z || group}</th>}
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {data.points
+                        .filter((r) => !filter || String(r[2]) === filter)
+                        .map((r) => (
+                          <tr key={pointKeys.get(r)}>
+                            {r.map((v, j) => (
+                              <td key={[x, y, z || group][j]}>
+                                {typeof v === "number" ? tick(v) : v}
+                              </td>
+                            ))}
+                          </tr>
+                        ))}
+                    </tbody>
+                  </table>
+                </div>
               </details>
             </>
           )}

@@ -1,46 +1,56 @@
 import { useState } from "react";
 
+import { actions, actionNames } from "./operations";
 const topics = [
   [
-    "Getting started and uploads",
-    "Try the synthetic example or upload a CSV, XLSX or flat Parquet file. Use unique column names. Check encoding, missing tokens and the selected sheet. Use text for padded codes.",
+    "How do I upload my dataset?",
+    "Sign in to keep versions, then choose a CSV, XLSX or flat Parquet file. Use unique column names and store padded identifiers as text.",
   ],
   [
-    "Completeness and uniqueness",
-    "The displayed score multiplies the fraction of present cells by the fraction of distinct rows and scales to 100. It cannot detect incorrect values or guarantee useful features.",
+    "How is my quality score calculated?",
+    "Multiply the percentage of present cells by the fraction of distinct rows. Incorrect values and unusual salaries can still score 100. ML readiness assesses suitability for a specific prediction task.",
   ],
   [
-    "Issues and preparation",
-    "Review evidence and risk before adding a treatment. Median resists extreme values. Filling missing values can hide collection problems. Keep legitimate repeated observations and extremes.",
+    "How do I clean my dataset?",
+    "Review Issues shows evidence and flags unusual records. Add only justified steps, then preview the plan and inspect affected rows. Keep legitimate extremes and repeated visits.",
   ],
   [
-    "Encoding and scaling",
-    "One-hot creates a feature per known level. Unknown levels produce zeros. Ordinal requires an explicit order and maps unknowns to -1. Standardization uses mean and standard deviation. Robust scaling uses median and IQR. Min-max maps training extrema to zero and one.",
+    "How do I prepare columns for machine learning?",
+    "Choose a column in Feature Preparation to see compatible steps. Identifiers stay in exports and are excluded from training. Search here for a particular operation.",
   ],
   [
-    "Splits and ML readiness",
-    "Classification predicts a label. Regression predicts a number. Choose the outcome before analysis. Use time or group boundaries when records are related. Confirm that predictors will be available at prediction time.",
+    "How do I choose a target or change a split?",
+    "Choose Edit setup. Regression predicts a number and classification predicts a label. Exclude missing outcomes explicitly. Group related people or use time order when appropriate.",
   ],
   [
-    "Experiments",
-    "Apply a supervised version first. Cross-validation refits each fold using training records only. Compare strategies on the same folds. Final test performance remains unknown.",
+    "Why is model comparison disabled?",
+    "Configure a supervised split and resolve blockers. Preview and apply a version, even with no steps. Use enough examples of every class for your chosen folds.",
   ],
   [
-    "Changes and drift",
-    "Compare a reference distribution with an active version. PSI summarizes changes in bin shares. Inspect missingness and collection changes before drawing conclusions.",
+    "How do I compare models?",
+    "Select algorithms and a primary metric in Experiments. Cross-validation rotates training and validation rows while retaining the same final test set. Equal results may reflect automatic filling or encoding.",
   ],
   [
-    "Validation rules",
-    "Set expected types, required fields, allowed values or ranges. Test draft rules before approval. Review the source before correcting violations.",
+    "How do I understand my results?",
+    "Lower MAE and RMSE mean smaller errors. Higher R² means better fit relative to a constant but can be negative. Use the final test once after making your choice.",
   ],
   [
-    "Background tasks and recovery",
-    "Sign in before uploading for durable jobs. Open Background Tasks to inspect results. If a worker stops, wait for expiry before resubmitting.",
+    "How has my data changed?",
+    "Compare versions with Data Changes & Drift. PSI measures changes in distribution. One-hot encoding creates a separate column for each training category, so a larger schema may be expected.",
   ],
   [
-    "Export and restoration",
-    "Preview and apply even an empty recipe to export it. Use CSV for interchange, Parquet for typed data, PDF for review and the bundle for replay. Undo selects the parent version. Restore selects a saved recipe.",
+    "How do I validate my data?",
+    "Review suggested expectations in Data Validation Rules. Edit or disable unsuitable rules and inspect failures before saving. A saved rule can be checked against another dataset.",
   ],
+  [
+    "How do I restore or download a version?",
+    "Use Compare & Export to restore a saved version. Undo selects the previous version. Download CSV for interchange, Parquet for typed data or the bundle for replay.",
+  ],
+  [
+    "Why did a task fail?",
+    "Inspect Activity & Tasks for input and service errors. Correct invalid settings and submit a new comparison. Retry unchanged work only after a temporary outage clears.",
+  ],
+  ...Object.entries(actions).map(([key, text]) => [actionNames[key], text]),
   [
     "Privacy and security",
     "Uploads stay on the configured services. Restrict access to volumes and backups. Exports can contain sensitive data. Avoid private values in optional model questions. Never load an unknown serialized pipeline.",
@@ -50,7 +60,7 @@ const topics = [
     "A percentile marks a position in sorted observations. The median is the 50th percentile. The interquartile range spans the central half. IQR fences flag unusual values, including genuine extremes.",
   ],
   [
-    "Troubleshooting",
+    "Why isn’t something working?",
     "If analysis is blocked, check target completeness, class sizes and feature roles. For a failed preview, check step ordering, type and missing values. Reopen a saved dataset when a session expires.",
   ],
 ];
