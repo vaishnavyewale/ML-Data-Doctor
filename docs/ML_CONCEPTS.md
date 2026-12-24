@@ -1,6 +1,6 @@
 # Statistical and ML decisions
 
-The engine fits preprocessing parameters. It does not train a classifier, regressor or anomaly model. A rule can be useful without being a prediction. The optional language model produces explanations and never chooses which transformation to execute.
+Preparing a version fits preprocessing parameters. Experiments fit classifiers or regressors separately on training folds. Detection can use optional anomaly estimators. A rule can be useful without being a prediction. The optional language model produces explanations and never chooses which transformation to execute.
 
 ## Profile and quality
 
@@ -25,7 +25,7 @@ Mean is Σx/n. Sample standard deviation is √(Σ(x−mean)²/(n−1)). For [1,
 
 ## Duplicate records and extremes
 
-Exact duplicate rows include all original fields, including the outcome. Deduplication keeps the first training occurrence. Two identical purchases can be separate events. Removing one changes the empirical weight. Feature overlap warnings ignore the target. Use a group-aware split upstream if the same person occurs repeatedly.
+Exact duplicate rows include all original fields, including the outcome. Deduplication keeps the first training occurrence. Two identical purchases can be separate events. Removing one changes the empirical weight. Feature overlap warnings ignore the target. Use a group-aware split if the same person occurs repeatedly. Confirmed exact duplicates can be removed before creating the split. A later training recipe cannot undo earlier contamination.
 
 The interquartile range IQR = Q3 − Q1. Flag x below Q1 − 1.5 IQR or above Q3 + 1.5 IQR. For [1,2,3,4,500], Q1=2, Q3=4, IQR=2 and bounds are [−1,7]. Optional clipping maps x to min(upper,max(lower,x)), so 500 becomes 7. This limits influence without deleting the record. It distorts tails. A zero IQR can flag every deviation. Small samples and skewed distributions deserve manual review.
 
@@ -39,10 +39,16 @@ Standardization uses z = (x−μ)/σ with training population σ = √(Σ(x−μ
 
 ## Objective and leakage
 
-Classification predicts a class. Regression predicts a numeric quantity. Majority share is max class count / labeled count. More than 80% triggers a warning, and one class gets a separate warning. With 95 negatives and 5 positives, always predicting negative gives 95% accuracy and zero positive recall. Recall = TP/(TP+FN), precision = TP/(TP+FP), F1 = 2PR/(P+R) when defined. Macro F1 averages class F1 equally. These are suggested evaluation measures, not scores computed by this application. Decide a zero-denominator convention before evaluation.
+Classification predicts a class. Regression predicts a numeric quantity. Majority share is max class count / labeled count. More than 80% triggers a warning, and one class gets a separate warning. With 95 negatives and 5 positives, always predicting negative gives 95% accuracy and zero positive recall. Recall = TP/(TP+FN), precision = TP/(TP+FP), F1 = 2PR/(P+R) when defined. Macro F1 averages class F1 equally. Model comparisons report macro precision, recall and F1 over the training classes. Undefined class precision or recall contributes zero. Balanced accuracy averages recall over classes observed in the evaluation partition. Binary ranking metrics require both classes.
 
 A target copy can make validation misleading. An exact match is checked, but a future field such as payout date could leak the outcome without matching it. Audit availability at prediction time. Missing labels require review, not feature-style imputation.
 
-For a supervised split, the holdout size is rounded up from n × fraction. A fixed seed stabilizes random partitions for the same data, ordering and environment. Stratification approximately preserves class proportions when possible. It may fail on sparse classes. Time series require chronological separation. Related records require grouped splitting.
+For a random split, the test size is rounded up from n × fraction. A fixed seed stabilizes random partitions for the same data, ordering and environment. Stratification approximately preserves class proportions when possible. It may fail on sparse classes. Time series require chronological separation. Related records require grouped splitting.
 
-The engine fits only training parameters and calls transform on the holdout. Structural parsing uses the uploaded file to identify column types. For rigorous external evaluation define a schema upstream and keep a final independent test set. Repeatedly tuning based on holdout observations undermines independence. During cross-validation refit a fresh pipeline inside each training fold. Never reuse a full-training fitted scaler across folds.
+The engine fits only training parameters and calls transform on the holdout. Structural parsing checks the uploaded file. Numeric inference uses training examples. Only the chosen pipeline is refitted on all training rows for explicit final scoring. For rigorous external evaluation define a schema upstream and keep a final independent test set. Repeatedly tuning based on holdout observations undermines independence. During cross-validation refit a fresh pipeline inside each training fold. Never reuse a full-training fitted scaler across folds.
+
+### Reading model comparisons
+
+MAE is mean absolute error in target units. RMSE gives larger misses more weight. Both favor smaller values. R² compares squared errors with predicting the evaluation mean. Negative values are possible and constant outcomes make it undefined. The separate dummy regressor predicts the training mean. The dummy classifier predicts the most common training label.
+
+Compare means on identical training folds, then inspect individual folds and spread. The recommendation rule compares the paired gap with variation across folds. It cannot establish statistical significance or guarantee new-data performance. Reserve an independent test and avoid adapting the plan to repeated test results. A previously processed upload may already encode future or test information.

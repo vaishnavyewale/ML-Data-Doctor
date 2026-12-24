@@ -58,7 +58,13 @@ Open [the local application](http://127.0.0.1:8000). Stop with Ctrl+C. Build bef
 4. Preview. The sample now has nine rows and the missing age is 32. Review remaining issues before applying. Each version starts from the original split.
 5. Confirm the lossy step only after reviewing removed rows. Apply and download the bundle in **Compare & Export**. It contains processed training data, an optional holdout, JSON report, history, configuration and a fitted sklearn pipeline. Close the dataset when done.
 
-For prediction choose classification or regression, confirm the outcome and reserve a holdout **before** analysis. Select suitable features and review shuffle, stratification and the seed. To change the objective on a saved analysis, start a fresh copy from the original and recheck the plan. Run a baseline from **Advanced Tools / Experiments** after approval. Exploration fits all rows. Do not use its output for independent model evaluation.
+### Compare models on the same records
+
+1. Choose **Edit setup** on the current dataset. Select regression for a numerical outcome or classification for classes. Review missing labels and confirm any exclusions and duplicate removal. Excluded records remain in the original upload.
+2. Choose **Train/Test Split**. Keep related records together using a group or reserve later dates for time-dependent examples. Exclude information that will be unavailable at prediction time. A new configuration starts from the original bytes. You can reuse compatible steps or start fresh. Review skipped steps and the actual training and test counts.
+3. Preview and apply the plan, even if empty. Saved versions and previous comparisons remain in the same dataset. Explore statistics and recommendations use the full dataset in exploration mode. A re-upload may already contain changes learned from all rows. No check can establish its upstream history.
+4. In **Experiments** choose models, a primary metric and folds. Algorithms share training folds. Each fold learns its own preprocessing. The simple prediction baseline uses the training mean or most common class. Expand **Compare preprocessing strategies** to compare minimal preparation, your saved plan and median filling with standardization.
+5. Review the mean and fold variation. A small difference may be inconclusive. Select one model and use **Evaluate on reserved test** after model selection. Repeated inspection weakens independence, including across related splits. Revisit **Versions & Experiments** or inspect **Activity & Tasks** for completed background comparisons.
 
 ## Architecture and capabilities
 
@@ -78,7 +84,7 @@ flowchart LR
 
 The Python package lives in `src/ml_data_doctor`. Start with `api.py` for routes, `library.py` for reconstruction and `preprocessing/engine.py` for training and replay. The React workspace and browser tests live in `frontend`. See `tests` for synthetic cases, `migrations` for SQL revisions, `ops` for monitoring and `scripts` for operational checks.
 
-React + TypeScript + Tailwind + Vite → FastAPI → Pandas / NumPy / OpenPyXL → sklearn Pipeline → comparison and downloads. A local optional model explains aggregate findings. The checks include deterministic heuristics and optional anomaly estimators. Supervised experiments compare preprocessing strategies on paired training folds. Optional group and time boundaries support dependent observations. Use the readiness, contract and drift views to review risks before exporting.
+React + TypeScript + Tailwind + Vite → FastAPI → Pandas / NumPy / OpenPyXL → sklearn Pipeline → comparison and downloads. A local optional model explains aggregate findings. The checks include deterministic heuristics and optional anomaly estimators. Supervised experiments compare models and optional preprocessing strategies on paired training folds. Optional group and time boundaries support dependent observations. Use the readiness, contract and drift views to review risks before exporting.
 
 - Profile dimensions, schema, memory, summaries, missingness, top categories and histograms.
 - Review duplicates, constant or empty columns, label inconsistencies, numeric text, rare outcomes, high cardinality, extreme observations, exact target copies and split overlap.
@@ -149,6 +155,19 @@ node frontend/demo/check.mjs $out
 ~~~
 
 The browser check requires the existing Playwright Chromium installation. Only the generated folder is a static hosting candidate. Inspect it before any publication. The repository link may still point to an earlier revision until the owner approves synchronization.
+
+To review a generated demo locally, leave this command running and open http://127.0.0.1:18762 in a browser. Use an unused port. Serve only the generated folder. Stop with Ctrl+C.
+
+~~~powershell
+& "$HOME/.venvs/ml-data-doctor/Scripts/python.exe" -m http.server 18762 --bind 127.0.0.1 --directory $out
+~~~
+
+## Manual review checklist
+
+- Upload synthetic employee records. Compare numeric 25 and 25.0 with a padded text key. Check missing cells, retained duplicates and the extreme salary before approving changes.
+- Switch to regression without re-uploading. Confirm exclusions and the actual split. Compare models, read fold details and inspect a final result only after selection.
+- Restore a prior version. Reopen the library and check previous experiments, task results, drift, rules and downloads.
+- Inspect the keyboard focus order, cancellation, narrow layouts, dark theme, printed reports and all three static samples. Review known limitations in the [requirements matrix](docs/REQUIREMENTS_MATRIX.md).
 
 ## Guides
 

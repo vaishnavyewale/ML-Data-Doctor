@@ -3,7 +3,10 @@
 ## 1.0 candidate (unreleased)
 
 - Group related findings, show affected source examples, edit a shared processing plan and compare distributions on common bins. Review clipping evidence before accepting a lossy change.
-- Configure supervised objectives from a fresh copy of the original. Preserve prior versions and show task timings, summaries and retry actions separately from activity history.
+- Compare typed numbers while preserving text and padded keys. Inspect matching duplicate groups, missing values and outlier proposals with original source references.
+- Change supervised setup on the same original upload. Confirm missing-target exclusions and exact duplicates before splitting. Refit compatible steps per training fold.
+- Compare multiple models, including Ridge for regression, against a simple predictor. Record cross-validation and explicit final scores separately. Preserve versions and link background comparisons to their submitted settings.
+- Inspect reviewable validation rules, expected schema changes, task summaries and a chronological activity view. Export human-readable quality, readiness and drift reports alongside JSON.
 - Verify new saved originals by checksum before replay and defer failed storage cleanup until after SQL commits. Back up SQL and originals together before upgrading to migration 8c93e1154f02. Legacy uploads do not gain retrospective checksums.
 - Start the local stack with scripts/start.ps1. Verify independent emulated object restoration, concurrent RQ claims and worker interruption on disposable infrastructure.
 - Build an isolated static demonstration from three precomputed synthetic datasets. Publication remains pending owner review.

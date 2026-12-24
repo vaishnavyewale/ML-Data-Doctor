@@ -18,7 +18,15 @@ Base URL `http://127.0.0.1:8000`. Send X-Doctor with value 1 for POST and DELETE
 | POST /api/restore/{version} | empty JSON, 0 selects the original | version, after and full plan steps |
 | DELETE /api/versions/{version} | inactive leaf only | retained version history |
 | GET /api/rows and /api/relationship | table or chart query | filtered records or sampled relationship data |
-| POST /api/evaluate and /api/drift | experiment or comparison settings | assessment result |
+| GET /api/eligibility | column, zero-based page | labelled count, exact repeats and up to 20 missing-target rows. A proposed different target hides reserved rows |
+| POST /api/change-analysis | Settings | draft profile from the original upload in this workspace, prior saved versions retained |
+| GET /api/issues/{code}/rows | issue ID in path and page in query | bounded training evidence with source indices |
+| GET /api/library/{id}/versions | account cookie | owned version choices for drift |
+| POST /api/evaluate | experiment options, optional background=true | paired cross-validation or job ID for signed-in RQ execution |
+| POST /api/collect/{id} | empty JSON | completed comparison for the active saved version, idempotent on repeat |
+| GET /api/experiments | page starting at 0 | ten latest runs per page and prior test flag |
+| POST /api/final | run, model, strategy and optional acknowledge | separate reserved test result. Prior inspection requires explicit acknowledgement |
+| POST /api/drift | comparison settings | distribution and schema changes |
 | GET or POST /api/contract | read current rules or test a draft with optional approval | rules or validation result |
 | GET /api/events | signed-in workspace | latest 50 activity events |
 | POST /api/jobs/{dataset} | owned dataset, kind, settings and applicable plan or experiment | new or matching active job ID |
@@ -31,7 +39,11 @@ Base URL `http://127.0.0.1:8000`. Send X-Doctor with value 1 for POST and DELETE
 | GET /openapi.json | none | FastAPI-generated OpenAPI description. Raw stream and custom client headers are documented here. |
 | GET / and /assets/* | browser navigation after build | HTML and hashed JS/CSS assets |
 
-Settings defaults match the analyze example. Supervised example `{"task":"classification","target":"renewed","holdout":0.2,"seed":42}`. Regression also needs an outcome and nonzero fraction. Range 0–0.5. Seed is an integer from 0 through 2147483647. For split changes use fresh-analysis, then analyze with the returned token. Review group, time, shuffle, stratify, identifiers, unavailable and feature_overrides before fitting. Unknown settings and operation fields are rejected.
+Settings defaults match the analyze example. Supervised example `{"task":"classification","target":"renewed","holdout":0.2,"seed":42}`. Regression also needs an outcome and nonzero fraction. Range 0–0.5. Seed is an integer from 0 through 2147483647. For split changes use change-analysis with the same token. The separate fresh-analysis route is retained for explicit copies. Set exclude_missing_target and deduplicate_before_split only after review. Review group, time, shuffle, stratify, identifiers, unavailable and feature_overrides before fitting. Unknown settings and operation fields are rejected.
+
+For example, submit `{"models":["linear","tree"],"metric":"mae","folds":3,"strategy":"selected","compare":false}` for regression. Choose two to five folds. Model keys include linear (logistic for classification), tree, forest and regression-only ridge. A dummy prediction baseline is included. Optional compare adds minimal and recommended preparations. Use the returned run ID with `{"run":"…","model":"tree","strategy":"selected"}` on /api/final only after selection. Changing the algorithm or folds does not change the test split.
+
+For /api/rows pass column, condition, q, optional upper for between, sort, descending, size (1–100) and zero-based page. Numeric equality compares values. Contains and starts match literal text. Invalid numeric input returns 422. For /api/contract, evidence selects a violation and page selects the source rows.
 
 ## Objects
 

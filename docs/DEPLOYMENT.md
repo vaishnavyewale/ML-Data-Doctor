@@ -36,6 +36,23 @@ Account sessions use HttpOnly and SameSite Strict. The application verifies libr
 
 The API logs route names, request identifiers, status and timing. Application tests check that selected sensitive fields stay out of logs. Container and third-party diagnostics can contain infrastructure details, so inspect and redact before sharing. Browser checks cover focused keyboard navigation, chart contrast and selected responsive layouts. Neither these checks nor successful dependency resolution is a security or accessibility certification.
 
+## Side-by-side review on Windows
+
+Use a separate directory containing a clean candidate checkout without an existing .env. Pick a new project name and unused ports. Run in the same PowerShell session so Compose keeps using those settings. The first start generates private configuration in this checkout. Record the project name and keep the file private. These volumes are separate from other installations.
+
+~~~powershell
+$env:COMPOSE_PROJECT_NAME = "doctorcandidate01"
+$env:DOCTOR_IMAGE = "ml-data-doctor:candidate01"
+$env:DOCTOR_PORT = "18761"
+$env:DASHBOARD_PORT = "13761"
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/start.ps1 -Monitoring
+Invoke-RestMethod http://127.0.0.1:18761/ready
+docker compose --profile monitoring stop
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/start.ps1 -Monitoring -NoBuild
+~~~
+
+Open http://127.0.0.1:18761 and create a local account. The optional dashboard at http://127.0.0.1:13761 uses admin and the private DASHBOARD_PASSWORD at first initialization. An existing Grafana volume can retain a previously changed password. Avoid printing configuration or sharing secrets.
+
 ## Disposable integration check on Windows
 
 Use a separate PowerShell window in the repository root. Use a new project name, free loopback ports and a private test-only environment. Keep the secrets for as long as you intend to reopen those volumes. Do not reuse production settings. If Docker Desktop has just been installed, open a new terminal so docker.exe is on PATH. This example assumes the CLI is available, the local storage defaults are active, and no external database or bucket is configured.
@@ -62,12 +79,16 @@ docker compose down
 
 Stop on any nonzero exit and inspect the affected service before proceeding. Use the same shell for shutdown. Never add a volume removal flag. If secrets are generated only in the current shell, closing it loses them. Use an operator-managed private environment file for reusable stacks.
 
-The optional --restart test requires COMPOSE_PROJECT_NAME matching doctorverify followed by lowercase letters or digits and verifies the app port before stopping services. It checks that an absent worker produces 503, then submits a profile while the worker is offline. It stops the API, queue and database, starts the stack again and waits for the pending job to finish. The test reopens the approved version through the saved login, checks preprocessing in a second job and verifies exact CSV row alignment and PDF boundaries. It deletes only its generated dataset. Each run leaves one synthetic account. Omit --restart for a check without service interruption.
+The optional --restart test requires COMPOSE_PROJECT_NAME matching doctorverify followed by lowercase letters or digits and verifies the app port before stopping services. It checks that an absent worker produces 503, then submits a profile while the worker is offline. It stops the API, queue and database, starts the stack again and waits for the pending job to finish. The test reopens the approved version through the saved login, checks preprocessing in a second job and verifies exact CSV row alignment and PDF boundaries. It then verifies a second synthetic dataset through paired worker evaluation, repeated result collection and a separate reserved test. It deletes only its generated datasets. Each run leaves one synthetic account. Omit --restart for a check without service interruption.
 
 ## Earlier runtime evidence
 
 Docker Desktop on Windows, Linux Engine 29.10.2 and Compose 5.8.1. The multi-stage image built successfully. The API and worker ran as UID 1000. PostgreSQL 17.12 accepted SQL and applied 3752431279f8 with no drift reported by Alembic. Redis responded to PING with append-only persistence enabled. The smoke test recovered the queued job and approved version after a graceful restart. The three-row case returned values 1, 3 and 5 after median imputation. Grafana provisioned six panels. Its Prometheus proxy returned a healthy doctor target and worker gauge following recovery.
 
-## Current local verification
+## Manual review build
+
+The 914121d clean Git archive passed Docker build and startup with a new project identity and empty storage. The API was healthy on 127.0.0.1:18761 and Grafana on 127.0.0.1:13761. PostgreSQL, Redis and Prometheus had no host port bindings. The API reported UID 1000. Alembic found no pending schema changes. The installed Python packages passed pip check. The restart test recovered a queued job, replayed an approved version and verified CSV/PDF output. RQ ran three paired folds on 64 training records, collected the result twice with one history entry and evaluated 16 reserved records separately. Seven browser workflows passed against the extracted image UI using the isolated local FastAPI test server. These checks used synthetic data. They do not exercise a public service.
+
+## Previous local verification
 
 A clean Git archive built the frontend and Python image and created private settings with the PowerShell starter. The existing-settings path preserved its file hash. Alembic reported no schema changes at 8c93e1154f02. Health checks, private service bindings, API UID 1000, dashboard health, worker results and CSV/PDF downloads passed. The shared-volume restart test preserved queued work and saved versions. A separate [recovery drill](RECOVERY.md) covers two workers and independent emulated S3 recovery. Multi-host operation, remote CI for this candidate and provider durability remain unverified.
