@@ -19,6 +19,7 @@ from sklearn.preprocessing import (
 from ..config import MAX_OUTPUT
 from ..detectors.checks import fences
 from ..profiler.upload import infer
+from ..roles import identifiers
 
 
 class Settings(BaseModel):
@@ -30,6 +31,7 @@ class Settings(BaseModel):
     time: str | None = None
     unavailable: tuple[str, ...] = ()
     identifiers: tuple[str, ...] = ()
+    feature_overrides: tuple[str, ...] = ()
     text: tuple[str, ...] = ()
     availability_confirmed: bool = False
     family: Literal["linear", "tree", "unknown"] = "unknown"
@@ -38,6 +40,8 @@ class Settings(BaseModel):
     percentiles: tuple[float, ...] = (0.05, 0.95)
     method: Literal["iqr", "z", "mad", "isolation", "lof"] = "iqr"
     threshold: float = Field(default=3.5, gt=0, le=20)
+    shuffle: bool = True
+    stratify: bool = True
     seed: int = Field(default=42, ge=0, le=2147483647)
 
 
@@ -92,9 +96,24 @@ def split(df: pd.DataFrame, cfg: Settings) -> tuple:
         raise ValueError("Missing outcomes. Resolve them or use exploration.")
     if cfg.task == "classification" and df[cfg.target].nunique() < 2:
         raise ValueError("Classification requires two or more classes.")
-    keep = (*cfg.text, *cfg.identifiers, *([cfg.group] if cfg.group else []))
+    overrides = set(cfg.feature_overrides)
+    if overrides - set(df) or overrides.intersection(
+        (*cfg.identifiers, *cfg.unavailable, cfg.group, cfg.time)
+    ):
+        raise ValueError(
+            "Choose existing features with no conflicting identifier or exclusion roles."
+        )
+
+    def typed(training, held):
+        keys = identifiers(training, cfg)
+        if cfg.target in keys:
+            raise ValueError("Review identifier role before using this outcome.")
+        return infer(
+            training, held, (*cfg.text, *keys, *([cfg.group] if cfg.group else []))
+        )
+
     if not cfg.holdout:
-        return infer(df, None, keep)
+        return typed(df, None)
     try:
         if cfg.group:
             if df[cfg.group].isna().any():
@@ -119,13 +138,16 @@ def split(df: pd.DataFrame, cfg: Settings) -> tuple:
                 df,
                 test_size=cfg.holdout,
                 random_state=cfg.seed,
-                stratify=df[cfg.target] if cfg.task == "classification" else None,
+                shuffle=cfg.shuffle,
+                stratify=df[cfg.target]
+                if cfg.task == "classification" and cfg.stratify and cfg.shuffle
+                else None,
             )
     except (ValueError, IndexError) as exc:
         raise ValueError(
             "Split failed. Check row count, dates, groups, class sizes and holdout fraction."
         ) from exc
-    train, test = infer(train, test, keep)
+    train, test = typed(train, test)
     if cfg.task == "regression" and not pd.api.types.is_numeric_dtype(
         train[cfg.target]
     ):
@@ -170,12 +192,14 @@ class FeatureStep(TransformerMixin, BaseEstimator):
             a in ("clip", "scale", "median", "mean", "power", "robust", "minmax", "log")
             and not numeric
         ):
-            raise ValueError("This step requires numeric data.")
+            raise ValueError(
+                f"Invalid {a} on {c}: choose numeric data or convert verified measurements first."
+            )
         if (
             a in ("normalize", "numeric", "onehot", "rare", "ordinal", "frequency")
             and numeric
         ):
-            raise ValueError("This step requires text.")
+            raise ValueError(f"Invalid {a} on {c}: choose a text column.")
         if a not in ("drop", "indicator") and not s.notna().any():
             raise ValueError("Cannot learn from an empty column.")
         self.parameter_ = None
@@ -192,6 +216,22 @@ class FeatureStep(TransformerMixin, BaseEstimator):
             ):
                 raise ValueError(
                     "Unsafe clipping for binary, small or zero-IQR features."
+                )
+            proposed = s.astype(float).clip(*self.parameter_)
+            delta = (proposed - s).abs()
+            changed = delta[delta > 0]
+            self.clip_count_ = len(changed)
+            self.examples_ = []
+            for index in changed.nlargest(10).index:
+                old, new = float(s.loc[index]), float(proposed.loc[index])
+                self.examples_.append(
+                    dict(
+                        column=c,
+                        row=str(index),
+                        before=old,
+                        after=new,
+                        percent=100 * (new - old) / abs(old) if old else None,
+                    )
                 )
         if a == "mean":
             self.parameter_ = s.mean()
@@ -214,7 +254,11 @@ class FeatureStep(TransformerMixin, BaseEstimator):
                 raise ValueError("Reserved rare label present.")
         if a == "ordinal":
             levels = (self.op.value or "").split("|")
-            if len(set(levels)) != len(levels) or not set(s.dropna()) <= set(levels):
+            if (
+                any(not level.strip() for level in levels)
+                or len(set(levels)) != len(levels)
+                or not set(s.dropna()) <= set(levels)
+            ):
                 raise ValueError("List every level once, separated by |.")
             self.parameter_ = dict(zip(levels, range(len(levels))))
         if a == "onehot":
@@ -258,6 +302,12 @@ class FeatureStep(TransformerMixin, BaseEstimator):
         if a == "normalize":
             out[c] = s.str.strip().str.casefold()
         if a == "numeric":
+            tokens = s.dropna().astype("string").str.strip()
+            mantissas = (
+                tokens.str.split("[eE]", n=1).str[0].str.replace(".", "", regex=False)
+            )
+            if mantissas.str.lstrip("+-0").str.len().gt(15).any():
+                raise ValueError("Use text to preserve long numeric values.")
             values = pd.to_numeric(s, errors="coerce")
             if (
                 values.isna().sum() != s.isna().sum()
@@ -297,9 +347,30 @@ def execute(
     train: pd.DataFrame, test: pd.DataFrame | None, cfg: Settings, plan: Plan
 ) -> tuple:
     """Fit exclusively on train. Preserve the outcome and held-out row order."""
+    keys = identifiers(train, cfg)
     steps = plan.steps
-    if len({(x.action, x.column) for x in steps}) != len(steps):
-        raise ValueError("Repeated operation.")
+    for op in steps:
+        prefix = f"Invalid {op.action} on {op.column or 'rows'}: "
+        if op.column is not None and op.column in keys | set(cfg.unavailable) | {
+            cfg.group,
+            cfg.time,
+            cfg.target,
+        }:
+            raise ValueError(
+                prefix
+                + "protected role. Keep unchanged or review roles before analysis."
+            )
+        if op.action != "deduplicate" and op.column not in train:
+            raise ValueError(prefix + "select an existing feature.")
+
+    seen = set()
+    for step in steps:
+        key = (step.action, step.column)
+        if key in seen:
+            raise ValueError(
+                f"Invalid {step.action} on {step.column or 'rows'}: remove the repeated operation."
+            )
+        seen.add(key)
     if steps and steps[0].action == "deduplicate" and steps[0].column is None:
         train = train.drop_duplicates()
         steps = steps[1:]
@@ -312,12 +383,22 @@ def execute(
         )
     for i, op in enumerate(steps):
         others = [s.action for s in steps[:i] if s.column == op.column]
+        if op.action in {"minmax", "scale", "robust"} and set(others) & {
+            "minmax",
+            "scale",
+            "robust",
+        }:
+            raise ValueError(f"Invalid {op.action} on {op.column}: choose one scaler.")
         if (op.action == "drop" and others) or "drop" in others or "onehot" in others:
-            raise ValueError("Remove conflicting steps on the same feature.")
+            raise ValueError(
+                f"Invalid {op.action} on {op.column}: remove competing steps before dropping or expanding a feature."
+            )
         if op.action in ("median", "mean", "mode", "constant", "indicator") and set(
             others
         ) & {"median", "mode", "mean", "constant"}:
-            raise ValueError("Add flags before a single fill operation.")
+            raise ValueError(
+                f"Invalid {op.action} on {op.column}: add missing flags before one fill operation."
+            )
     target = [cfg.target] if cfg.target else []
     model = Pipeline(
         [("schema", Schema())]

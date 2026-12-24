@@ -170,7 +170,7 @@ def render(ws, kind):
                     "detectors",
                     "recommendations",
                     "preprocessing",
-                ) or path.name in ("__init__.py", "config.py"):
+                ) or path.name in ("__init__.py", "config.py", "roles.py"):
                     z.write(path, path.relative_to(ROOT / "src"))
             z.writestr(
                 "example.py",

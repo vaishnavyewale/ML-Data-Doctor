@@ -10,6 +10,7 @@ from threading import RLock
 from typing import Literal
 from urllib.parse import unquote
 
+import pandas as pd
 import yaml
 from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request
 from fastapi.exceptions import RequestValidationError
@@ -89,6 +90,8 @@ async def guard(request: Request, call_next):
     response.headers.update(
         {
             "Cache-Control": "no-store",
+            "Content-Security-Policy": "default-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:",
+            "Permissions-Policy": "camera=(), microphone=(), geolocation=()",
             "X-Content-Type-Options": "nosniff",
             "X-Frame-Options": "DENY",
             "Referrer-Policy": "no-referrer",
@@ -277,6 +280,11 @@ def analyze(cfg: Settings, ws: Workspace = Depends(workspace)):
 def preview(plan: Plan, ws: Workspace = Depends(workspace)):
     with ws.mutex:
         ws.pending = ()
+        for op in plan.steps:
+            if op.action not in {"constant", "ordinal"} and op.value is not None:
+                raise ValueError(
+                    f"Invalid {op.action} on {op.column}: remove the unused parameter."
+                )
         ws.pending = ws.candidate(plan)
         return dict(ticket=ws.pending[0], after=ws.pending[2])
 
@@ -318,23 +326,104 @@ def rows(
     column: str = "",
     q: str = "",
     descending: bool = False,
+    condition: str = Query(
+        "contains",
+        pattern="^(contains|equals|starts|greater|less|between|missing|present)$",
+    ),
+    upper: str = "",
+    size: int = Query(25, ge=1, le=100),
     ws: Workspace = Depends(workspace),
 ):
     frame = selected(ws)
-    if column in frame:
-        if q:
-            frame = frame.loc[
-                frame[column]
-                .astype("string")
-                .str.contains(q, regex=False, na=False, case=False)
+    if column and column not in frame:
+        raise ValueError("Choose an existing column.")
+    if column:
+        values = frame[column]
+        if condition in ("missing", "present"):
+            frame = frame[values.isna() if condition == "missing" else values.notna()]
+        elif condition in ("greater", "less", "between"):
+            import math
+
+            try:
+                lo = float(q)
+                hi = float(upper) if condition == "between" else lo
+                if (
+                    not all(map(math.isfinite, (lo, hi)))
+                    or lo > hi
+                    or not pd.api.types.is_numeric_dtype(values)
+                ):
+                    raise ValueError()
+            except ValueError as exc:
+                raise ValueError(
+                    "Use a numeric column and finite, ordered bounds."
+                ) from exc
+            frame = frame[
+                values.gt(lo)
+                if condition == "greater"
+                else values.lt(lo)
+                if condition == "less"
+                else values.between(lo, hi)
             ]
-        frame = frame.sort_values(column, ascending=not descending)
-    view = frame.iloc[page * 25 : (page + 1) * 25]
+        elif q:
+            strings = values.astype("string").str.casefold()
+            term = q.casefold()
+            frame = frame[
+                strings.eq(term)
+                if condition == "equals"
+                else strings.str.startswith(term, na=False)
+                if condition == "starts"
+                else strings.str.contains(term, regex=False, na=False)
+            ]
+        frame = frame.sort_values(column, ascending=not descending, kind="stable")
+    view = frame.iloc[page * size : (page + 1) * size]
     return dict(
         rows=len(frame),
         columns=list(frame),
         sampleIds=view.index.tolist(),
         sample=view.astype(object).where(view.notna(), None).values.tolist(),
+    )
+
+
+@app.get("/api/relationship")
+def relationship(
+    x: str,
+    y: str,
+    z: str = "",
+    group: str = "",
+    aggregate: str = Query("mean", pattern="^(mean|median|sum)$"),
+    ws: Workspace = Depends(workspace),
+):
+    """Bound visual data to original training features and exclude identifiers."""
+    if not ws.parts:
+        raise HTTPException(409, "Analyze first.")
+    allowed = {c["name"] for c in ws.before["columns"] if c["role"] == "feature"}
+    names = [n for n in (x, y, z, group) if n]
+    frame = ws.parts[0]
+    if (
+        not x
+        or not y
+        or len(set(names)) != len(names)
+        or set(names) - allowed
+        or not all(pd.api.types.is_numeric_dtype(frame[c]) for c in (x, y, z) if c)
+    ):
+        raise ValueError("Choose distinct numeric features and an optional group.")
+    data = frame[names].dropna()
+    total = len(data)
+    if z:
+        if group:
+            raise ValueError("Use grouping only for scatter plots.")
+        data = data.groupby(x, as_index=False, sort=True)[[y, z]].agg(aggregate)
+        if len(data) > 500:
+            raise ValueError(
+                "Choose an ordered feature with at most 500 distinct values."
+            )
+    elif total > 500:
+        data = data.sample(500, random_state=42)
+    return dict(
+        total=total,
+        points=data.values.tolist()
+        if not group
+        else [list(row) for row in data.itertuples(index=False, name=None)],
     )
 
 
@@ -416,6 +505,7 @@ def drift(
             jobs.frame(ref, version),
             selected(ws) if current is None else jobs.frame(ws, current),
             threshold,
+            ignored=jobs.ignored_keys(ref, ws),
         )
         db.append(
             ws,
@@ -447,7 +537,14 @@ def job_list(key: str, owner=Depends(accounts.require)):
             .limit(30)
         )
         return [
-            dict(id=j.id, state=j.state, kind=j.request["kind"], created=j.created)
+            dict(
+                id=j.id,
+                state=j.state,
+                kind=j.request.get("kind", "unknown"),
+                created=j.created,
+                updated=j.updated,
+                version=j.request.get("version", 0),
+            )
             for j in items
         ]
 

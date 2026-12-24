@@ -21,6 +21,8 @@ from threadpoolctl import threadpool_limits
 from .config import MAX_SECONDS
 from .preprocessing.engine import Plan, Settings, execute
 from .profiler.upload import infer
+from .roles import excluded as excluded_roles
+from .roles import identifiers
 
 
 class Experiment(BaseModel):
@@ -105,7 +107,7 @@ def scores(y, p, model, x, cls):
 
 
 def candidate(a, b, cfg, mode, plan):
-    excluded = [cfg.target, *cfg.identifiers, *cfg.unavailable, cfg.group, cfg.time]
+    excluded = excluded_roles(a, cfg)
     if mode == "selected":
         if any(
             op.column and op.column in excluded and op.action != "drop"
@@ -168,12 +170,27 @@ def evaluate(
                 check()
                 if perf_counter() - start > options.seconds:
                     raise ValueError("Experiment time budget exceeded.")
-                a, b = infer(raw.iloc[tr], raw.iloc[va], (*cfg.text, *cfg.identifiers))
+                a, b = infer(
+                    raw.iloc[tr],
+                    raw.iloc[va],
+                    (*cfg.text, *identifiers(raw.iloc[tr], cfg)),
+                )
                 if cls and (
                     a[cfg.target].nunique() < 2
                     or not set(b[cfg.target]) <= set(a[cfg.target])
                 ):
                     raise ValueError("Training fold lacks outcome classes.")
+                if mode == "minimal":
+                    usable = [c for c in a if c not in excluded_roles(a, cfg)]
+                    if (
+                        usable
+                        and pd.util.hash_pandas_object(a[usable], index=False)
+                        .isin(pd.util.hash_pandas_object(b[usable], index=False))
+                        .any()
+                    ):
+                        raise ValueError(
+                            "Review duplicated inputs across validation folds. Split related records by group."
+                        )
                 t = perf_counter()
                 x, z, y, test = candidate(a, b, cfg, mode, plan)
                 mid = perf_counter()

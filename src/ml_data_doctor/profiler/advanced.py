@@ -141,17 +141,6 @@ def augment(df, report, cfg):
                 "Review permissions and minimize exports.",
                 "Column names alone are inconclusive.",
             )
-        if c in cfg.identifiers or (
-            len(freq) == k and k >= 5 and re.search(r"id$|uuid|code$", c, re.I)
-        ):
-            flag(
-                "identifier",
-                c,
-                k,
-                "Review availability and remove row keys before fitting.",
-                "Group keys may be needed for splitting.",
-                "drop",
-            )
         if col["numeric"]:
             vals = {
                 "variance": x.var(),

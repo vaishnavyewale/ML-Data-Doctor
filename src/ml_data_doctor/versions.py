@@ -63,6 +63,39 @@ class Workspace:
                 )
         if set(original) - set(train):
             changed[:] = True
+        after["changes"] = []
+        after["clipped"] = {}
+        for _, step in model.steps:
+            if hasattr(step, "examples_"):
+                after["changes"].extend(step.examples_)
+                after["clipped"][step.op.column] = step.clip_count_
+                del step.examples_
+        after["removedExamples"] = original.index.difference(train.index, sort=False)[
+            :20
+        ].tolist()
+        after["changedExamples"] = []
+        for idx in changed[changed].index[:20]:
+            differences = []
+            for name in original.columns.intersection(train.columns):
+                prior = original.at[idx, name]
+                current = train.at[idx, name]
+                if pd.isna(prior) and pd.isna(current):
+                    continue
+                if not pd.isna(prior) and not pd.isna(current) and prior == current:
+                    continue
+                differences.append(
+                    dict(
+                        column=name,
+                        before=None if pd.isna(prior) else str(prior)[:120],
+                        after=None if pd.isna(current) else str(current)[:120],
+                    )
+                )
+                if len(differences) == 5:
+                    break
+            if differences:
+                after["changedExamples"].append(dict(row=int(idx), cells=differences))
+        after["removedColumns"] = [c for c in original if c not in train]
+        after["addedColumns"] = [c for c in train if c not in original]
         after["affected"] = int(changed.sum()) + len(original) - len(train)
         after["removed"] = len(original) - len(train)
         return secrets.token_urlsafe(20), plan, after, train, test, model

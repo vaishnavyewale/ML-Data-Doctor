@@ -91,7 +91,15 @@ def assess_readiness(report, train, test, cfg):
         total = report["heldOut"] if kind == "split overlap" else len(train)
         rows = (
             None
-            if kind in ("high cardinality", "inconsistent labels", "high correlation")
+            if kind
+            in (
+                "high cardinality",
+                "inconsistent labels",
+                "high correlation",
+                "skew",
+                "identifier",
+                "scale review",
+            )
             else n
         )
         item.update(
@@ -113,12 +121,14 @@ def assess_readiness(report, train, test, cfg):
     features = [c for c in report["columns"] if c["name"] != cfg.target]
     bad = [c for c in features if c["unique"] < 2 or not c["numeric"]]
     labels = train[cfg.target].value_counts() if cfg.target else None
-    if cfg.target and (not features or len(labels) < 2):
+    if cfg.target and (
+        not any(c.get("role") == "feature" for c in features) or len(labels) < 2
+    ):
         blockers.append("No varying target or usable feature set")
     categories = dict(
         completeness=100 - report["missingPercent"],
         uniqueness=100 * report["uniqueRows"] / len(train),
-        usability=100 * (1 - len(bad) / max(len(features), 1)),
+        usability=100 * (1 - len(bad) / len(features)) if features else None,
         sample=min(100, 100 * len(train) / max(30, 5 * len(features))),
         redundancy=max(
             0,
@@ -174,8 +184,10 @@ def assess_readiness(report, train, test, cfg):
         if cfg.time
         else "group"
         if cfg.group
+        else "ordered"
+        if cfg.holdout and not cfg.shuffle
         else "stratified"
-        if cfg.task == "classification"
+        if cfg.task == "classification" and cfg.stratify
         else "random"
         if cfg.holdout
         else "exploration",

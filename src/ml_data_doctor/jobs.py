@@ -8,7 +8,7 @@ from typing import Literal
 
 from fastapi import HTTPException
 from prometheus_client import Counter, Gauge, Histogram
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 from redis import Redis
 from rq import Queue, Worker
 from rq.serializers import JSONSerializer
@@ -20,6 +20,7 @@ from .drift import compare
 from .evaluation import Experiment, evaluate
 from .library import load
 from .preprocessing.engine import Plan, Settings
+from .roles import identifiers
 
 URL = os.getenv("DOCTOR_REDIS")
 pool = ThreadPoolExecutor(1, thread_name_prefix="doctor")
@@ -33,13 +34,14 @@ active = Gauge("doctor_active_jobs", "Running processes")
 
 
 class Task(BaseModel):
+    model_config = ConfigDict(extra="forbid")
     kind: Literal["profile", "preprocess", "evaluation", "drift"]
     settings: Settings
     plan: Plan = Field(default_factory=lambda: Plan(steps=[]))
     experiment: Experiment = Field(default_factory=Experiment)
     reference: str | None = None
-    version: int = 0
-    referenceVersion: int = 0
+    version: int = Field(default=0, ge=0)
+    referenceVersion: int = Field(default=0, ge=0)
     threshold: float = Field(default=0.2, gt=0, le=1)
 
 
@@ -108,6 +110,7 @@ def perform(key):
                     frame(ref, task.referenceVersion),
                     frame(ws, task.version),
                     task.threshold,
+                    ignored=ignored_keys(ref, ws),
                 )
             else:
                 result = experiment(ws, task.plan, task.experiment, check)
@@ -115,6 +118,36 @@ def perform(key):
             finish(key, "completed", result)
     except InterruptedError:
         finish(key, "cancelled")
+    except TimeoutError:
+        finish(
+            key,
+            "failed",
+            {"detail": "Processing limit reached. Try fewer folds or a smaller input."},
+        )
+    except ValueError:
+        finish(
+            key,
+            "failed",
+            {
+                "detail": "Invalid task input. Review feature roles, class support, split and step order."
+            },
+        )
+    except HTTPException:
+        finish(
+            key,
+            "failed",
+            {
+                "detail": "Workspace or version unavailable. Reopen the dataset and verify the saved recipe."
+            },
+        )
+    except OSError:
+        finish(
+            key,
+            "failed",
+            {
+                "detail": "Storage unavailable. Check the original object before retrying."
+            },
+        )
     except Exception:
         finish(
             key,
@@ -123,6 +156,10 @@ def perform(key):
                 "detail": "Check feature roles, fold support, schema and processing budget."
             },
         )
+
+
+def ignored_keys(ref, ws):
+    return identifiers(ref.parts[0], ref.cfg) | identifiers(ws.parts[0], ws.cfg)
 
 
 def frame(ws, version):
@@ -140,6 +177,17 @@ def experiment(ws, plan, options, check=lambda: None):
 
 
 def submit(owner, key, task):
+    if task.kind == "evaluation" and (
+        not task.settings.target
+        or task.settings.task == "explore"
+        or not task.settings.holdout
+    ):
+        raise HTTPException(
+            422,
+            "Choose classification or regression, a target and a holdout before evaluation.",
+        )
+    if task.kind == "drift" and not task.reference:
+        raise HTTPException(422, "Choose a reference dataset before drift analysis.")
     payload = task.model_dump(mode="json")
     with guard, db.transaction() as session:
         dataset = db.owned(session, owner, key)

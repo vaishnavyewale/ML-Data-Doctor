@@ -273,3 +273,36 @@ def test_storage_endpoint_rejects_inline_credentials(monkeypatch):
     monkeypatch.setenv("DOCTOR_ENDPOINT", "https://example:secret@localhost")
     with pytest.raises(RuntimeError, match="endpoint"):
         storage.remote()
+
+
+def test_visual_data_and_security(client):
+    create(client)
+    result = client.post("/api/analyze", json=CFG).raise_for_status()
+    assert "frame-ancestors 'none'" in result.headers["content-security-policy"]
+    assert client.get("/api/relationship?x=x&y=y").status_code == 422
+    page = (
+        client.get("/api/rows?column=x&condition=between&q=10&upper=20&size=5")
+        .raise_for_status()
+        .json()
+    )
+    assert len(page["sample"]) <= 5 and all(10 <= r[0] <= 20 for r in page["sample"])
+    assert client.get("/api/rows?column=city&condition=greater&q=3").status_code == 422
+    assert (
+        client.get("/api/rows?column=x&condition=between&q=20&upper=10").status_code
+        == 422
+    )
+    assert client.get("/api/rows?column=invalid").status_code == 422
+    assert client.get("/api/rows?size=101").status_code == 422
+    assert client.get("/api/rows?column=city&condition=starts&q=a").json()["rows"] > 0
+
+
+def test_queue_prerequisites(client):
+    signup(client)
+    key = create(client)
+    for kind in ("evaluation", "drift"):
+        assert (
+            client.post(
+                "/api/jobs/" + key, json={"kind": kind, "settings": {}}
+            ).status_code
+            == 422
+        )

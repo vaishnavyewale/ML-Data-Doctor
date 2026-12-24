@@ -6,11 +6,13 @@ from scipy.spatial.distance import jensenshannon
 from scipy.stats import chi2_contingency, ks_2samp, wasserstein_distance
 
 
-def compare(reference, current, threshold=0.2):
+def compare(reference, current, threshold=0.2, *, ignored=()):
     if not 0 < threshold <= 1:
         raise ValueError("Threshold must be in (0,1].")
     rows = []
     for c in reference.columns.intersection(current.columns):
+        if c in ignored:
+            continue
         a, b = reference[c], current[c]
         x, y = a.dropna(), b.dropna()
         row = dict(
@@ -77,6 +79,7 @@ def compare(reference, current, threshold=0.2):
         added=list(current.columns.difference(reference.columns)),
         removed=list(reference.columns.difference(current.columns)),
         features=rows,
+        excludedIdentifiers=sorted(set(ignored) & (set(reference) | set(current))),
         review=sum(r["status"] != "stable" for r in rows),
         threshold=threshold,
         note="Investigate collection and population changes. Feature shifts do not prove concept drift or performance loss.",
