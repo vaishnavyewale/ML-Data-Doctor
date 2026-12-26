@@ -48,3 +48,29 @@ def test_readable_quality_and_private_values():
     assert "Original statistics unavailable" in " ".join(
         p.extract_text() for p in PdfReader(BytesIO(pdf("quality", after))).pages
     )
+
+
+def test_compact_quality_and_shared_evidence():
+    from ml_data_doctor.preprocessing.engine import Plan, Settings
+    from ml_data_doctor.profiler.upload import read_upload
+    from ml_data_doctor.samples import employees
+    from ml_data_doctor.versions import Workspace
+
+    ws = Workspace(read_upload(employees(), ".csv"))
+    before = ws.configure(Settings())
+    plan = Plan(steps=[dict(action="deduplicate"), dict(action="median", column="age")])
+    after = ws.candidate(plan)[2]
+    report = dict(
+        after,
+        before=before,
+        steps=plan.model_dump()["steps"],
+        dataset="Employee review",
+        version=1,
+    )
+    doc = PdfReader(BytesIO(pdf("quality", report)), strict=True)
+    assert len(doc.pages) == 1
+    text = doc.pages[0].extract_text()
+    count = len({(i["column"], i["group"]) for i in after["issues"]})
+    assert f"{count} grouped findings" in text and "Affected rows" in text
+    assert "1 unusual value" in text and "98 affected rows" not in text
+    assert "Entire dataset" in text and "Original" in text

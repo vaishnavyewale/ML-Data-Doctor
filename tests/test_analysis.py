@@ -190,3 +190,63 @@ def test_paged_masks_and_rule_bounds():
         )
     with pytest.raises(ValueError):
         load_contract("columns: {x: {kind: number, lessThan: x}}")
+
+
+def test_readiness_handles_compatible_categories_and_reviews_missing_provenance():
+    d = dataset()
+    d["other"] = d.x**2
+    d.loc[0:9, "x"] = float("nan")
+    cfg = Settings(task="classification", target="y", holdout=0.2)
+    train, test = split(d, cfg)
+    result = assess(train, test, cfg)["readiness"]
+    checks = {c["title"]: c["state"] for c in result["checks"]}
+    assert checks["Categorical encoding"] == "Automatic"
+    assert checks["Missing feature values"] == "Automatic"
+    assert (
+        checks["Leakage review"] == "Pending"
+        and result["categories"]["leakage"] is None
+    )
+    assert not result["blockers"] and result["status"] == "Review recommended"
+    assert assess(d, None, Settings())["readiness"]["status"] == "Setup required"
+    train.loc[train.index[0], "color"] = pd.NA
+    missing = next(
+        i
+        for i in assess(train, test, cfg)["issues"]
+        if i["kind"] == "missing" and i["column"] == "color"
+    )
+    assert "median" not in missing["reason"].lower()
+
+
+def test_drift_proportions_have_reference_edges_without_rounding():
+    values = pd.DataFrame({"amount": range(40), "fixed": [2] * 40})
+    a, b = compare(values, values.assign(amount=values.amount + 2))["features"]
+    assert len(a["boundaries"]) + 2 == len(a["reference"]) and a[
+        "boundaries"
+    ] == sorted(a["boundaries"])
+    assert b["boundaries"] == [2.0] and len(b["reference"]) == 3
+    assert sum(a["reference"]) == pytest.approx(1.0)
+
+
+def test_comparison_limits_match_training_support():
+    from ml_data_doctor.evaluation import comparison_limits
+    from ml_data_doctor.versions import Workspace
+
+    cfg = Settings(task="classification", target="y", holdout=0.2)
+    rows = dataset().iloc[:8].copy()
+    rows["y"] = [0] * 6 + [1] * 2
+    assert comparison_limits(rows, cfg) == (2, None)
+    with pytest.raises(ValueError, match="at most 2 folds"):
+        evaluate(rows, cfg, Plan(steps=[]), Experiment(folds=3))
+    rows.loc[6, "y"] = 0
+    assert "per class" in comparison_limits(rows, cfg)[1]
+    assert comparison_limits(rows.iloc[:5], cfg)[0] == 0
+    assert comparison_limits(rows, cfg.model_copy(update={"group": "color"})) == (
+        2,
+        None,
+    )
+    tiny = Workspace(dataset().iloc[:6])
+    readiness = tiny.configure(Settings(task="regression", target="x", holdout=0.2))[
+        "readiness"
+    ]
+    assert readiness["maxFolds"] == 0
+    assert any("6 to 20,000" in b for b in readiness["blockers"])

@@ -9,6 +9,7 @@ import pandas as pd
 from fastapi import HTTPException
 
 from . import database as db
+from .evaluation import comparison_limits
 from .preprocessing.engine import Plan, Settings, execute, split
 from .profiler.advanced import fingerprint
 from .validation.compare import assess, distributions
@@ -34,6 +35,7 @@ class Workspace:
     name: str = "Dataset"
     runs: list = field(default_factory=list)
     tested: bool = False
+    evaluated: set[int] = field(default_factory=set)
     contract: dict = field(default_factory=dict)
     mutex: RLock = field(default_factory=RLock)
 
@@ -44,6 +46,24 @@ class Workspace:
             parts = split(self.source, cfg)
             report = assess(*parts, cfg)
             missing = int(self.source[cfg.target].isna().sum()) if cfg.target else 0
+            if cfg.target:
+                limit, problem = comparison_limits(parts[0], cfg)
+                readiness = report["readiness"]
+                readiness["maxFolds"] = limit
+                if problem:
+                    readiness["blockers"].append(problem)
+                    readiness["status"] = "Blocked by critical issues"
+                if limit < 5:
+                    readiness["checks"].append(
+                        dict(
+                            title="Cross-validation",
+                            state="Blocked" if problem else "Review",
+                            detail=problem
+                            or f"Choose at most {limit} folds given the training classes, dates or groups.",
+                        )
+                    )
+                    if readiness["status"] == "Ready to train":
+                        readiness["status"] = "Review recommended"
             report["unlabelled"] = missing
             report["duplicatesExcluded"] = (
                 len(self.source) - report["rows"] - report["heldOut"] - missing
@@ -70,16 +90,19 @@ class Workspace:
             raise ValueError("Incompatible operation or invalid values.") from exc
         original = self.parts[0]
         changed = pd.Series(False, index=train.index)
+        modified_cells = 0
+        actions: dict[str, list[str]] = {}
+        for op in plan.steps:
+            if op.column and op.action != "indicator":
+                actions.setdefault(op.column, []).append(op.action)
         for c in train:
-            if c not in original:
-                changed[:] = True
-            else:
+            if c in original:
                 s = original.loc[train.index, c]
-                changed |= ~(
-                    s.eq(train[c]).fillna(False) | (s.isna() & train[c].isna())
-                )
-        if set(original) - set(train):
-            changed[:] = True
+                delta = ~(s.eq(train[c]).fillna(False) | (s.isna() & train[c].isna()))
+                changed |= delta
+                modified_cells += int(delta.sum())
+        after["modifiedCells"] = modified_cells
+        after["modifiedRows"] = int(changed.sum())
         after["impacts"] = (
             [len(original) - len(train)]
             if plan.steps and plan.steps[0].action == "deduplicate"
@@ -95,6 +118,23 @@ class Workspace:
         after["removedExamples"] = original.index.difference(train.index, sort=False)[
             :20
         ].tolist()
+        # Never infer a personal identifier from high cardinality alone.
+        key = next(
+            (
+                c["name"]
+                for c in self.before["columns"]
+                if c["role"] == "identifier"
+                and c["name"].lower()
+                in {"id", "employee_id", "student_id", "order_id", "customer_id"}
+            ),
+            None,
+        )
+        if key:
+            after["removedKey"] = key
+            after["removedKeys"] = [
+                None if pd.isna(original.at[i, key]) else str(original.at[i, key])[:40]
+                for i in after["removedExamples"]
+            ]
         after["changedExamples"] = []
         for idx in changed[changed].index[:20]:
             differences = []
@@ -108,6 +148,9 @@ class Workspace:
                 differences.append(
                     dict(
                         column=name,
+                        operation=actions[name][0]
+                        if len(actions.get(name, [])) == 1
+                        else None,
                         before=None if pd.isna(prior) else str(prior)[:120],
                         after=None if pd.isna(current) else str(current)[:120],
                     )
@@ -121,13 +164,43 @@ class Workspace:
         after["distributions"] = distributions(
             original, train, self.before["columns"], after["columns"]
         )
+        if after["addedColumns"] or after["removedColumns"]:
+            changed[:] = True
         after["affected"] = int(changed.sum()) + len(original) - len(train)
         after["removed"] = len(original) - len(train)
         return secrets.token_urlsafe(20), plan, after, train, test, model
 
+    def unchanged(self):
+        """Only the active recipe in the same workspace and split can be a repeat."""
+        if not self.head or not self.pending or not self.applied:
+            return False
+        entry = next(v for v in self.history if v["version"] == self.head)
+        if (
+            self.pending[1] != self.applied[1]
+            or Settings(**entry["settings"]) != self.cfg
+        ):
+            return False
+        return all(
+            left is right
+            or (left is not None and right is not None and left.equals(right))
+            for left, right in zip(self.pending[3:5], self.applied[3:5])
+        )
+
     def promote(self, ticket):
         if not self.pending or self.pending[0] != ticket:
             raise HTTPException(409, "Preview again before applying.")
+        if self.unchanged():
+            if self.owner:
+                with db.transaction() as session:
+                    if (
+                        db.owned(session, self.owner, self.key).revision
+                        != self.revision
+                    ):
+                        raise HTTPException(
+                            409, "Dataset changed. Reopen from library."
+                        )
+            self.pending = ()
+            return self.history
         _, plan, after, train, *_ = self.pending
         if len(self.history) >= 100:
             raise HTTPException(409, "Version limit reached.")
@@ -139,6 +212,17 @@ class Workspace:
             trainingRows=len(self.parts[0]),
             testingRows=self.before["heldOut"],
             initialScore=self.before["score"],
+            preparation=dict(
+                blockers=self.before["readiness"]["blockers"],
+                warnings=bool(
+                    self.before["readiness"]["risks"]
+                    or self.before["readiness"].get("maxFolds", 5) < 5
+                    or after["readiness"]["status"] != "Ready to train"
+                ),
+                automatic=any(
+                    c["state"] == "Automatic" for c in after["readiness"]["checks"]
+                ),
+            ),
             created=time.time(),
             settings=self.cfg.model_dump(mode="json"),
             steps=plan.model_dump()["steps"],

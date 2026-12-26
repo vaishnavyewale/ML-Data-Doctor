@@ -357,7 +357,9 @@ def preview(plan: Plan, ws: Workspace = Depends(workspace)):
                     f"Invalid {op.action} on {op.column}: remove the unused parameter."
                 )
         ws.pending = ws.candidate(plan)
-        return dict(ticket=ws.pending[0], after=ws.pending[2])
+        return dict(
+            ticket=ws.pending[0], after=ws.pending[2], alreadyApplied=ws.unchanged()
+        )
 
 
 @app.post("/api/apply")
@@ -642,6 +644,7 @@ def events(ws: Workspace = Depends(workspace)):
                     if k
                     in {
                         "model",
+                        "objective",
                         "recommended",
                         "best",
                         "version",
@@ -669,9 +672,17 @@ def events(ws: Workspace = Depends(workspace)):
 
 def save_run(ws, kind, result):
     event = dict(**result)
-    event.update(version=ws.head, created=time.time(), run=db.uid(), stage=kind)
+    event.update(
+        version=ws.head,
+        created=time.time(),
+        run=db.uid(),
+        stage=kind,
+        objective=ws.cfg.task if ws.cfg else None,
+    )
     db.append(ws, kind, event)
     if not ws.owner:
+        if kind == "evaluation":
+            ws.evaluated.add(ws.head)
         ws.runs = [event, *ws.runs][:30]
     ws.results[kind] = event
     return event
@@ -701,10 +712,10 @@ def evaluate(
         return save_run(ws, "evaluation", result)
 
 
-def run_page(ws, page=0, run=""):
+def run_page(ws, page=0, run="", limit=10):
     if not ws.owner:
         return [r for r in ws.runs if not run or r["run"] == run][
-            page * 10 : page * 10 + 10
+            page * 10 : page * 10 + limit
         ]
     with db.transaction() as session:
         query = select(db.Record).where(
@@ -713,15 +724,37 @@ def run_page(ws, page=0, run=""):
         if run:
             query = query.where(db.Record.payload["run"].as_string() == run)
         rows = session.scalars(
-            query.order_by(db.Record.sequence.desc()).offset(page * 10).limit(10)
+            query.order_by(db.Record.sequence.desc()).offset(page * 10).limit(limit)
         )
         return [dict(r.payload, stage=r.kind, created=r.created) for r in rows]
 
 
 @app.get("/api/experiments")
-def history(page: int = Query(0, ge=0, le=10000), ws: Workspace = Depends(workspace)):
+def history(
+    page: int = Query(0, ge=0, le=10000),
+    ws: Workspace = Depends(workspace),
+    summary: bool = False,
+):
     with ws.mutex:
-        return {"runs": run_page(ws, page), "tested": ws.tested}
+        rows = [] if summary else run_page(ws, page, limit=11)
+        evaluated = set(ws.evaluated)
+        if ws.owner:
+            # Project only version numbers, never fetch every historical fold payload.
+            with db.transaction() as session:
+                versions = session.scalars(
+                    select(db.Record.payload["version"].as_integer())
+                    .where(db.Record.dataset == ws.key, db.Record.kind == "evaluation")
+                    .distinct()
+                )
+                evaluated = {v for v in versions if v is not None}
+        if summary:
+            return dict(evaluated=sorted(evaluated), tested=ws.tested)
+        return dict(
+            runs=rows[:10],
+            tested=ws.tested,
+            more=len(rows) > 10,
+            evaluated=sorted(evaluated),
+        )
 
 
 @app.post("/api/collect/{key}")

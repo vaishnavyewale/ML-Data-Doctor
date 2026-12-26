@@ -33,6 +33,8 @@ def compare(reference, current, threshold=0.2, *, ignored=()):
             edges = np.unique(np.quantile(x, np.linspace(0, 1, 11)))
             bins = np.r_[-np.inf, edges, np.nextafter(float(x.max()), np.inf), np.inf]
             counts = np.array([np.histogram(v, bins=bins)[0] for v in (x, y)])
+            # Preserve full boundaries. The extra edge after max isolates ties there.
+            row["boundaries"] = edges.tolist()
             row.update(
                 wasserstein=float(wasserstein_distance(x, y)),
                 ranges=[[float(v.min()), float(v.max())] for v in (x, y)],

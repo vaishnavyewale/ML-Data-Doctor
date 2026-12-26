@@ -4,13 +4,28 @@ import pandas as pd
 from ..detectors.checks import detect
 
 
-def describe(s: pd.Series) -> dict:
+def describe(s: pd.Series, *, allow_zoom: bool = True) -> dict:
     """Build a bounded distribution and summary for a single feature."""
     x = s.dropna()
     numeric = pd.api.types.is_numeric_dtype(s)
     stats = {}
+    typical = None
     if numeric and len(x):
         stats = {k: float(v) for k, v in x.describe().items() if pd.notna(v)}
+        if allow_zoom and len(x) >= 5:
+            q1, q3 = stats["25%"], stats["75%"]
+            margin = 1.5 * (q3 - q1)
+            if margin > 0 and (
+                stats["min"] < q1 - margin or stats["max"] > q3 + margin
+            ):
+                inside = x[x.between(q1 - margin, q3 + margin)]
+                if 1 < inside.nunique() and len(inside) < len(x):
+                    view = describe(inside, allow_zoom=False)
+                    typical = dict(
+                        stats=view["stats"],
+                        bins=view["bins"],
+                        outside=len(x) - len(inside),
+                    )
         if x.nunique() <= 10:
             bins = [
                 [f"{value:.16g}", int(n)]
@@ -42,6 +57,7 @@ def describe(s: pd.Series) -> dict:
         missing=int(s.isna().sum()),
         stats=stats,
         bins=bins,
+        typical=typical,
     )
 
 

@@ -129,3 +129,92 @@ def test_common_distribution_counts_and_affected_rows():
     assert sum(charts["age"]["before"]) == 94 and sum(charts["age"]["after"]) == 98
     assert sum(charts["team"]["before"]) == 100 and sum(charts["team"]["after"]) == 98
     assert charts["salary"]["before"][-1] == 1 and charts["salary"]["after"][-1] == 0
+
+
+@pytest.mark.parametrize("overlap", [False, True])
+def test_salary_recovery_after_exploration(overlap, monkeypatch):
+    from ml_data_doctor import evaluation, jobs
+
+    # The public demo has six missing ages. Model the reviewed pattern separately.
+    df = read_upload(employees(), ".csv")
+    df.loc[3:5, "age"] = ["23", "24", "25"]
+    df["years"] = [str(i / 10) for i in [*range(98), 6, 7]]
+    df.loc[[0, 6, 98] if overlap else [3, 4, 5], "salary"] = pd.NA
+    source = df.copy(deep=True)
+    ws = Workspace(df)
+    before = ws.configure(Settings())
+    assert (
+        before["rows"],
+        len(before["columns"]),
+        before["missing"],
+        before["duplicates"],
+    ) == (100, 7, 6, 2)
+    cleaning = Plan(
+        steps=[
+            dict(action="deduplicate"),
+            dict(action="median", column="age"),
+            dict(action="median", column="salary"),
+        ]
+    )
+    ws.pending = ws.candidate(cleaning)
+    ws.promote(ws.pending[0])
+    report = ws.applied[2]
+    assert (report["rows"], report["missing"], report["duplicates"]) == (98, 0, 0)
+    assert report["removedKeys"] == ["00006", "00007"]
+    assert report["modifiedRows"] == (4 if overlap else 6)
+    assert report["changedExamples"][0]["cells"][0]["operation"] == "median"
+    assert ws.applied[3].loc[97, "salary"] == 950000
+    cfg = Settings(
+        task="regression", target="salary", holdout=0.2, deduplicate_before_split=True
+    )
+    with pytest.raises(ValueError, match="3 missing target"):
+        ws.change_analysis(cfg)
+    assert ws.head == 1
+    r = ws.change_analysis(cfg.model_copy(update={"exclude_missing_target": True}))
+    assert (r["rows"], r["heldOut"], r["unlabelled"], r["duplicatesExcluded"]) == (
+        (76, 20, 3, 1) if overlap else (76, 19, 3, 2)
+    )
+    train, test = ws.parts
+    expected = source.dropna(subset=["salary"]).drop_duplicates()
+    assert set(train.index) | set(test.index) == set(expected.index)
+    assert set(r["sampleIds"]) <= set(train.index)
+    assert pd.concat([train, test]).loc[97, "salary"] == 950000
+    with pytest.raises(ValueError, match="target"):
+        ws.candidate(cleaning)
+    fitted = []
+    execute = evaluation.execute
+
+    def audit(a, b, settings, plan):
+        assert set(a.index).isdisjoint(b.index)
+        assert set(a.index) | set(b.index) == set(train.index)
+        fitted.append(set(a.index))
+        return execute(a, b, settings, plan)
+
+    monkeypatch.setattr(evaluation, "execute", audit)
+    plan = Plan(steps=[dict(action="median", column="age")])
+    result = jobs.experiment(ws, plan, evaluation.Experiment(models=["linear", "tree"]))
+    assert len(fitted) == 3 and result["identifiers"] == ["employee_id"]
+    assert all(
+        {"employee_id", "salary"} <= set(f["preparation"]["excluded"])
+        for f in result["results"][0]["folds"]
+    )
+    r = ws.change_analysis(cfg.model_copy(update={"target": "years"}))
+    assert (r["rows"], r["heldOut"], r["unlabelled"], r["duplicatesExcluded"]) == (
+        78,
+        20,
+        0,
+        2,
+    )
+    pd.testing.assert_frame_equal(ws.source, source)
+
+
+def test_zoom_only_changes_display_and_preserves_counts():
+    from ml_data_doctor.profiler.report import describe
+
+    for values in ([], [3], [1, 2, 99], [1] * 10, [1] * 10 + [99]):
+        assert describe(pd.Series(values, dtype=float))["typical"] is None
+    full = describe(pd.Series([*range(20), 950000, None]))
+    zoom = full["typical"]
+    assert full["stats"]["max"] == 950000 and zoom["outside"] == 1
+    assert sum(n for _, n in zoom["bins"]) == 20 and zoom["stats"]["max"] == 19
+    assert sum(n for _, n in full["bins"]) == 21

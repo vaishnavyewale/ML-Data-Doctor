@@ -381,6 +381,11 @@ def execute(
     steps = plan.steps
     for op in steps:
         prefix = f"Invalid {op.action} on {op.column or 'rows'}: "
+        if cfg.target and op.column == cfg.target:
+            raise ValueError(
+                prefix
+                + "the prediction target has a protected role. Remove this feature step."
+            )
         if op.column is not None and op.column in keys | set(cfg.unavailable) | {
             cfg.group,
             cfg.time,

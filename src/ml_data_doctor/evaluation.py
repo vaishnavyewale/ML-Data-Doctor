@@ -68,6 +68,37 @@ def estimator(kind, cls, seed):
     )
 
 
+def comparison_limits(raw, cfg):
+    """Check training-only capacity before offering cross-validation."""
+    if not cfg.target or not 6 <= len(raw) <= 20000 or raw.size > 200000:
+        return (
+            0,
+            "Use a supervised training set with 6 to 20,000 rows and up to 200,000 cells.",
+        )
+    cls = cfg.task == "classification"
+    if cls and raw[cfg.target].nunique() > 30:
+        return (
+            0,
+            "At most 30 classes. Check the target or choose regression for continuous values.",
+        )
+    if cfg.time:
+        limit = pd.to_datetime(raw[cfg.time], utc=True).nunique() - 1
+        reason = (
+            "Use at least three distinct training dates for chronological validation."
+        )
+    elif cfg.group:
+        limit = raw[cfg.group].nunique()
+        reason = "Include at least two training groups for validation."
+    elif cls:
+        counts = raw[cfg.target].value_counts()
+        limit = int(counts.min()) if len(counts) >= 2 else 0
+        reason = "Include at least two classes and two training examples per class."
+    else:
+        limit = 5
+        reason = None
+    return max(0, min(5, limit)), reason if limit < 2 else None
+
+
 def partitions(df, cfg, n):
     y = df[cfg.target]
     if cfg.time:
@@ -82,8 +113,6 @@ def partitions(df, cfg, n):
         ]
     if cfg.group:
         return list(GroupKFold(n_splits=n).split(df, y, df[cfg.group]))
-    if cfg.task == "classification" and y.value_counts().min() < n:
-        raise ValueError("Fewer class examples than folds.")
     method = (
         StratifiedKFold
         if cfg.task == "classification" and cfg.stratify and cfg.shuffle
@@ -219,13 +248,14 @@ def evaluate(
     check=lambda: None,
 ):
     """Use the same train and validation indices for every comparison cell."""
-    if not cfg.target or len(raw) < 6 or len(raw) > 20000 or raw.size > 200000:
+    limit, problem = comparison_limits(raw, cfg)
+    if problem:
+        raise ValueError(problem)
+    if options.folds > limit:
         raise ValueError(
-            "Use a supervised training set with 6 to 20,000 rows and up to 200,000 cells."
+            f"Fewer class examples than folds or too few distinct groups or dates. Choose at most {limit} folds."
         )
     cls = cfg.task == "classification"
-    if cls and raw[cfg.target].nunique() > 30:
-        raise ValueError("At most 30 classes.")
     metric = options.metric or ("f1" if cls else "mae")
     if cls != (metric in {"accuracy", "f1", "balanced", "precision", "recall"}):
         raise ValueError("Choose a comparison metric for this objective.")
@@ -331,8 +361,23 @@ def evaluate(
                 for a, b in zip(first["folds"], second["folds"])
             ]
         )
+        baseline = next((r for r in ranked if r["model"] == "dummy"), None)
+        baseline_gaps = (
+            np.array(
+                [
+                    a["metrics"][metric] - b["metrics"][metric]
+                    for a, b in zip(first["folds"], baseline["folds"])
+                ]
+            )
+            if baseline
+            else None
+        )
         if winner == "dummy":
             reason = "The simple predictive baseline was at least as good. Revisit features and sample size."
+        elif baseline_gaps is not None and abs(float(baseline_gaps.mean())) <= max(
+            1e-9, float(baseline_gaps.std())
+        ):
+            reason = "The improvement over the reference predictor is small or inconsistent across paired folds."
         elif abs(float(gaps.mean())) <= max(1e-9, float(gaps.std())):
             reason = "No clear winner. The mean gap is no larger than the variation in paired fold differences or is negligible."
         else:

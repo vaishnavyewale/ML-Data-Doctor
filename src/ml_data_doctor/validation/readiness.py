@@ -79,6 +79,8 @@ def assess_readiness(report, train, test, cfg):
     risks = leakage(train, test, cfg)
     blockers = [r["reason"] for r in risks if r["status"] == "confirmed"]
     issues = report["issues"]
+    tails = {i["column"] for i in issues if i["kind"] == "outliers"}
+    keys = {c["name"] for c in report["columns"] if c["role"] == "identifier"}
     for i, item in enumerate(issues):
         kind = item["kind"]
         if kind in {
@@ -99,12 +101,25 @@ def assess_readiness(report, train, test, cfg):
                 "inconsistent labels",
                 "high correlation",
                 "skew",
+                "constant",
+                "near constant",
+                "duplicate column",
                 "identifier",
                 "scale review",
             )
             else n
         )
+        column = item["column"]
+        if column in keys and kind in {"identifier", "missing", "high cardinality"}:
+            group = "key"
+        elif column in tails and kind in {"skew", "outliers"}:
+            group = "tails"
+        elif kind in {"whitespace", "inconsistent labels"}:
+            group = "normalize"
+        else:
+            group = item["action"] or kind
         item.update(
+            group=group,
             id=f"I{i + 1}",
             severity="blocking" if kind in blockers else "review",
             columns=[item["column"]] if item["column"] else [],
@@ -170,15 +185,81 @@ def assess_readiness(report, train, test, cfg):
     status = (
         "Blocked by critical issues"
         if blockers
-        else "Insufficient information"
+        else "Setup required"
         if not cfg.target
-        else "Requires preprocessing"
-        if bad or encoded or report["missing"]
-        else "Requires review"
-        if issues or score < 90 or risks
-        else "Ready for baseline experimentation"
+        else "Review recommended"
+        if bad or report["duplicates"] or risks or score < 90 or cfg.feature_overrides
+        else "Ready to train"
     )
+    # Checklist statuses describe the actual default experiment pipeline.
+    gaps = [c["name"] for c in features if c["missing"]]
+    checks = []
+
+    def check(title, state, detail):
+        checks.append(dict(title=title, state=state, detail=detail))
+
+    if cfg.target:
+        check(
+            "Prediction target",
+            "Blocked" if "target missing" in blockers else "Passed",
+            f"{cfg.target} · {len(train):,} training and {report['heldOut']:,} reserved rows",
+        )
+        check(
+            "Duplicate records",
+            "Blocked"
+            if "split overlap" in blockers
+            else "Review"
+            if report["duplicates"]
+            else "Passed",
+            "Matching inputs cross the split. Review grouping or confirmed duplicate removal."
+            if "split overlap" in blockers
+            else "Verify whether repeated events are legitimate before removing them."
+            if report["duplicates"]
+            else "No extra exact training rows.",
+        )
+        check(
+            "Missing feature values",
+            "Automatic" if gaps else "Passed",
+            "Training-fold fill for " + ", ".join(gaps)
+            if gaps
+            else "Predictors have no missing values.",
+        )
+        check(
+            "Categorical encoding",
+            "Automatic" if encoded else "Passed",
+            "Training-fold one-hot encoding for " + ", ".join(encoded)
+            if encoded
+            else "No varying categories need encoding.",
+        )
+        check(
+            "Identifier protection",
+            "Review" if cfg.feature_overrides else "Passed",
+            "Verify role overrides for " + ", ".join(cfg.feature_overrides)
+            if cfg.feature_overrides
+            else "Excluded from training · " + ", ".join(sorted(keys))
+            if keys
+            else "No protected keys detected. Check inferred roles.",
+        )
+        check(
+            "Leakage review",
+            "Pending"
+            if any(r["status"] == "unknown" for r in risks)
+            else "Review"
+            if risks
+            else "Passed",
+            "Confirm prediction-time availability and investigate warnings."
+            if risks
+            else "Availability confirmed by the user. Other sources of leakage may still exist.",
+        )
+        if bad:
+            check(
+                "Feature variation",
+                "Review",
+                "Inspect empty or constant columns · "
+                + ", ".join(c["name"] for c in bad),
+            )
     return dict(
+        checks=checks,
         status=status,
         score=round(score, 2) if cfg.target else None,
         heuristic=True,

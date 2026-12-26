@@ -83,7 +83,8 @@ def test_ownership_and_history(client):
 
     first, second = reopen(), reopen()
     c.headers["Authorization"] = first
-    apply(c)
+    # Make a real edit so the second writer is stale even with idempotent apply.
+    assert apply(c, {"steps": [dict(action="robust", column="x")]})[-1]["version"] == 3
     c.headers["Authorization"] = second
     apply(c, status=409)
     assert c.delete("/api/library/" + key).json()["deleted"]
@@ -501,6 +502,7 @@ def test_paired_history_and_explicit_test(client):
     client.headers["Authorization"] = "Bearer " + reopened["token"]
     records = client.get("/api/experiments").raise_for_status().json()
     assert records["tested"] and len(records["runs"]) == 4
+    assert records["evaluated"] == [2] and not records["more"]
     assert client.post("/api/restore/2", json={}).json()["before"]["heldOut"] == 16
     assert client.post("/api/final", json=pick).status_code == 409
 
@@ -625,3 +627,44 @@ def test_setup_keeps_reserved_records_out_of_alternative_target_sample(client):
     assert set(info["indices"]) <= set(
         client.get("/api/rows?size=100").json()["sampleIds"]
     )
+
+
+def test_repeat_plan_only_noops_for_active_unchanged_version(client):
+    signup(client)
+    create(client)
+    client.post("/api/analyze", json=CFG).raise_for_status()
+    saved = apply(client)
+    repeated = client.post("/api/preview", json=PLAN).json()
+    assert repeated["alreadyApplied"]
+    headers = {"X-Preview": repeated["ticket"]}
+    assert client.post("/api/apply", headers=headers).json() == saved
+    assert client.post("/api/apply", headers=headers).status_code == 409
+    assert len(apply(client, {"steps": []})) == 2
+    client.post("/api/restore/1", json={}).raise_for_status()
+    assert len(apply(client)) == 2
+    client.post("/api/change-analysis", json=dict(CFG, seed=19)).raise_for_status()
+    assert len(apply(client)) == 3
+
+
+def test_version_index_covers_results_outside_current_page(client):
+    signup(client)
+    create(client)
+    client.post("/api/analyze", json=CFG).raise_for_status()
+    apply(client)
+    cv = (
+        client.post("/api/evaluate", json=dict(models=["linear"], folds=2))
+        .raise_for_status()
+        .json()
+    )
+    apply(client, {"steps": []})
+    for _ in range(10):
+        client.post(
+            "/api/evaluate", json=dict(models=["tree"], folds=2)
+        ).raise_for_status()
+    page = client.get("/api/experiments").raise_for_status().json()
+    assert len(page["runs"]) == 10 and page["evaluated"] == [1, 2] and page["more"]
+    summary = client.get("/api/experiments?summary=true").raise_for_status().json()
+    assert summary == {"evaluated": [1, 2], "tested": False}
+    assert all(r["version"] == 2 for r in page["runs"])
+    previous = client.get("/api/experiments?page=1").json()
+    assert previous["runs"][0]["run"] == cv["run"] and not previous["more"]

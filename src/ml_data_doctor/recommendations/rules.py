@@ -64,6 +64,13 @@ def finding(
     kind: str, count: int, column: str | None = None, action: str | None = None
 ) -> dict:
     reason, cost = RULES[kind]
+    if kind == "missing" and action == "mode":
+        reason = "Review missing categories. Filling with the most common label preserves the existing vocabulary."
+        cost = (
+            "This can overrepresent a common category and hide why a value was missing."
+        )
+    elif kind == "missing" and action == "median":
+        reason = "Check why numbers are missing. The median is less sensitive to extreme values."
     return dict(
         kind=kind,
         count=int(count),

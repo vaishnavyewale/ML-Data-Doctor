@@ -8,10 +8,22 @@ from pypdf import PdfWriter
 from pypdf.generic import ContentStream, DictionaryObject, NameObject
 
 
+def model_label(result, data):
+    name = result.get("model", data.get("model"))
+    cls = "accuracy" in result["summary"]
+    return {
+        "linear": "Logistic Regression" if cls else "Linear Regression",
+        "tree": "Decision Tree",
+        "forest": "Random Forest",
+        "dummy": "Reference Baseline",
+        "ridge": "Ridge Regression",
+    }.get(name, "Model")
+
+
 def summary(title, data):
     """Choose comparable values only. Return chart title, domain and observations."""
     if title == "quality":
-        return "Data quality / 100", 100, {"Quality score": data.get("score")}
+        return "Data Quality Score / 100", 100, {"Quality score": data.get("score")}
     if title == "readiness":
         return "Heuristic readiness / 100", 100, data.get("categories", {})
     if title == "drift":
@@ -27,7 +39,7 @@ def summary(title, data):
                 "Fold mean " + metric,
                 None,
                 {
-                    (row.get("model", "") + " / " + row["strategy"]): (
+                    (model_label(row, data) + " / " + row["strategy"]): (
                         row["summary"].get(metric) or {}
                     ).get("mean")
                     for row in results
@@ -79,73 +91,133 @@ def narrative(title, d):
                 elif isinstance(values, str):
                     yield key.title(), values
             return
-        yield (
-            "Executive summary",
-            f"{d['rows']:,} rows  /  {len(d['columns'])} columns  /  {d['missing']:,} missing cells  /  {d['duplicates']:,} extra duplicate rows",
-        )
         before = d.get("before")
         if before:
             yield (
                 "Before and after",
-                f"Rows {before['rows']:,} to {d['rows']:,}. Columns {len(before['columns'])} to {len(d['columns'])}. Quality {number(before['score'])} to {number(d['score'])}.",
+                (
+                    f"Rows {before['rows']:,} to {d['rows']:,}. Missing cells {before['missing']:,} to {d['missing']:,}. "
+                    "Counts can fall when rows or columns are removed."
+                ),
             )
             yield (
                 "",
-                f"Missing cells {before['missing']} to {d['missing']}. Extra duplicate rows {before['duplicates']} to {d['duplicates']}. A smaller count can reflect row or column removal.",
+                [
+                    ("Measure", "Original", "Current"),
+                    ("Rows", f"{before['rows']:,}", f"{d['rows']:,}"),
+                    ("Columns", str(len(before["columns"])), str(len(d["columns"]))),
+                    ("Missing cells", f"{before['missing']:,}", f"{d['missing']:,}"),
+                    (
+                        "Extra duplicate rows",
+                        f"{before['duplicates']:,}",
+                        f"{d['duplicates']:,}",
+                    ),
+                    (
+                        "Data Quality Score / 100",
+                        number(before["score"]),
+                        number(d["score"]),
+                    ),
+                ],
             )
         else:
             yield (
                 "Source history",
                 "Original statistics unavailable. Only this table was assessed.",
             )
+            yield (
+                "",
+                f"Rows {d['rows']:,}  /  Columns {len(d['columns'])}  /  Missing cells {d['missing']:,}  /  Extra duplicate rows {d['duplicates']:,}",
+            )
         if d.get("steps"):
             impacts = d.get("impacts", [])
             yield (
                 "Applied recipe",
-                "Steps run in order. Schema changes count every training row. The same row can be affected more than once.",
+                "Schema changes count all rows. A row can be affected by several steps.",
             )
-            for i, step in enumerate(d["steps"]):
-                action = step["action"]
-                count = (
-                    f"{impacts[i]} rows" if i < len(impacts) else "Count unavailable"
-                )
-                warning = (
-                    " Check for information loss."
-                    if action
-                    in {"clip", "drop", "deduplicate", "rare", "numeric", "normalize"}
-                    else ""
-                )
+            yield (
+                "",
+                [
+                    ("Column", "Operation", "Affected rows"),
+                    *[
+                        (
+                            s.get("column") or "Entire dataset",
+                            OPERATIONS[s["action"]],
+                            f"{impacts[i]:,}" if i < len(impacts) else "Unavailable",
+                        )
+                        for i, s in enumerate(d["steps"])
+                    ],
+                ],
+            )
+            if any(
+                s["action"]
+                in {"clip", "drop", "deduplicate", "rare", "numeric", "normalize"}
+                for s in d["steps"]
+            ):
                 yield (
                     "",
-                    f"{i + 1}. {step.get('column') or 'All columns'}  /  {OPERATIONS[action]}  /  {count}.{warning}",
+                    "Check potentially lossy steps against the original before using these results.",
                 )
         else:
             yield "Applied recipe", "No transformation steps recorded."
         keys = {c["name"]: c for c in d["columns"] if c.get("role") == "identifier"}
-        issues = [
-            i
-            for i in d["issues"]
-            if i["column"] not in keys
-            or i["kind"] not in {"missing", "high cardinality"}
-        ]
+        grouped: dict[tuple, list] = {}
+        for n, i in enumerate(d["issues"]):
+            # Current profiles carry the same evidence group used in Review Issues.
+            grouped.setdefault((i["column"], i.get("group", n)), []).append(i)
+        count = len(grouped)
         yield (
             "Remaining findings",
-            f"{len(issues)} grouped observations. Counts describe evidence, not necessarily errors.",
+            f"{count} grouped {'finding' if count == 1 else 'findings'}. Review the evidence before changing records.",
         )
-        for i in issues:
-            column = i["column"]
-            if i["kind"] == "identifier":
+        for (column, group), items in grouped.items():
+            i = next((x for x in items if x["kind"] == "identifier"), None) or next(
+                (x for x in items if x.get("action")), items[0]
+            )
+            n = i["count"]
+            prefix = (column or "Table") + " / "
+            if i["kind"] == "identifier" and column in keys:
                 c = keys[column]
                 yield (
                     "",
-                    f"{column}  /  Protected identifier. {c['unique']} distinct, {c['missing']} missing and {c['repeated']} repeated beyond the first. Verify the expected key format.",
+                    prefix
+                    + f"Protected identifier. Distinct {c['unique']:,}, missing {c['missing']:,}, repeated beyond the first {c['repeated']:,}. Check the expected format.",
                 )
-                continue
-            action = OPERATIONS.get(i.get("action"), "Review the source")
-            yield (
-                "",
-                f"{column or 'Table'}  /  {i['kind']}  /  {i.get('severity', 'review')}  /  count {i['count']}. {i['reason']} Next step: {action}.",
-            )
+            elif any(x["kind"] == "outliers" for x in items):
+                n = next(x["count"] for x in items if x["kind"] == "outliers")
+                skew = (
+                    " The distribution is also skewed."
+                    if any(x["kind"] == "skew" for x in items)
+                    else ""
+                )
+                yield (
+                    "",
+                    prefix
+                    + f"{n:,} unusual {'value' if n == 1 else 'values'} outside the 1.5 IQR fences.{skew} Verify the original before changing legitimate extremes.",
+                )
+            elif i["kind"] == "constant":
+                yield (
+                    "",
+                    prefix
+                    + "Constant column. Check whether future data can vary before excluding it.",
+                )
+            elif i["kind"] == "skew":
+                yield (
+                    "",
+                    prefix
+                    + f"Skewness describes the distribution of {n:,} observations. Inspect the tails. This is not a count of errors.",
+                )
+            else:
+                rows = i.get("affectedRows")
+                evidence = (
+                    (f"{rows:,} affected " + ("row" if rows == 1 else "rows"))
+                    if rows is not None
+                    else "column review"
+                )
+                yield (
+                    "",
+                    prefix
+                    + f"{i['kind']} / {i.get('severity', 'review')} / {evidence}. {i['reason']}",
+                )
         yield (
             "What the score measures",
             "100 x fraction of cells present x fraction of distinct rows. Even 100 can coexist with errors, outliers, key problems, leakage, small samples or unsuitable transformations. Check the source and intended use.",
@@ -155,6 +227,13 @@ def narrative(title, d):
             d["status"],
             f"{d.get('objective', 'explore')} / target {d.get('targetColumn') or 'unselected'} / {d['strategy']}. {d.get('rows', 0)} assessed rows and {d.get('testing', 0)} reserved for testing.",
         )
+        if d.get("checks"):
+            yield (
+                "Training checks",
+                "Automatic filling and encoding are learned separately in each training fold.",
+            )
+            for check in d["checks"]:
+                yield "", f"{check['title']} / {check['state']}. {check['detail']}"
         yield (
             "Heuristic readiness",
             f"Score {number(d['score'])}. The weighted average excludes unknown categories. This does not estimate predictive accuracy or guarantee sufficient examples.",
@@ -181,7 +260,7 @@ def narrative(title, d):
         for blocker in d["blockers"]:
             yield "Blocking issue", blocker
         for key, label in [
-            ("needsEncoding", "Consider encoding"),
+            ("needsEncoding", "Automatic encoding available"),
             ("unusable", "Review empty or constant predictors"),
         ]:
             if d.get(key):
@@ -219,9 +298,9 @@ def narrative(title, d):
         )
         for r in d.get("results", []):
             yield (
-                r.get("model", d.get("model", "Model")).title() + " / " + r["strategy"],
+                model_label(r, d) + " / " + r["strategy"],
                 "   ".join(
-                    f"{k.upper()} {number(v['mean'])} (SD {number(v['sd'])})"
+                    f"{k.replace('_', ' ').upper()} {number(v['mean'])} (SD {number(v['sd'])})"
                     for k, v in r["summary"].items()
                     if v
                 ),
@@ -235,13 +314,15 @@ def wrap(value, width):
         if ord(char) > 255:
             text = text.replace(char, f"U+{ord(char):04X}")
     while text:
-        used = 0
+        used = 0.0
         for i, ch in enumerate(text):
             used += (
                 1.03
                 if ch in "MWmw@%&" or ord(ch) > 127
                 else 0.81
                 if ch.isupper()
+                else 0.32
+                if ch in " .,:;!ijl|()"
                 else 0.62
             )
             if used > width:
@@ -301,8 +382,10 @@ def pdf(title: str, content: dict) -> bytes:
             if "version" in content
             else "Current analysis"
         ),
-        74,
+        44,
     ):
+        if y < 95:
+            y = page()
         label(36, y, line, 12, True)
         y -= 17
     heading, domain, values = summary(title, content)
@@ -326,27 +409,67 @@ def pdf(title: str, content: dict) -> bytes:
                 f"0.9 0.94 0.95 rg 356 {y + 14} 210 8 re f 0.02 0.49 0.46 rg 356 {y + 14} {width:.3f} 8 re f"
             )
             y -= 5
-            if y < 110:
+            if y < 85 and name != rows[-1][0]:
                 y = page()
+
+    def table(matrix, y, title):
+        widths = (202, 218, 120)
+
+        def cells(row):
+            return [
+                list(wrap(value, (w - 18) / 10)) or [""]
+                for value, w in zip(row, widths)
+            ]
+
+        def draw(row, y, head=False):
+            h = 12 * max(map(len, row)) + 6
+            fill = "0.87 0.95 0.94" if head else "0.96 0.98 0.98"
+            pages[-1].append(f"{fill} rg 36 {y - h + 1} 540 {h - 1} re f")
+            x = 44
+            for lines, w in zip(row, widths):
+                for j, line in enumerate(lines):
+                    label(x, y - 12 - 12 * j, line, 10, head)
+                x += w
+            return y - h
+
+        header = cells(matrix[0])
+        if y < 105:
+            y = page()
+            label(36, y, title + " (continued)", 12, True)
+            y -= 10
+        y = draw(header, y, True)
+        for row in matrix[1:]:
+            lines = cells(row)
+            if y < 56 + max(map(len, lines)) * 12:
+                y = page()
+                label(36, y, title + " (continued)", 12, True)
+                y = draw(header, y - 10, True)
+            y = draw(lines, y)
+        return y - 14
+
     section = ""
     for header, body in narrative(title, content):
-        lines = list(wrap(body, 46))
+        if isinstance(body, list):
+            y = table(body, y, section)
+            continue
+        lines = list(wrap(body, 50))
         if header:
             section = header
-        if y < 75 + min(len(lines), 6) * 15:
+        reserve = 45 if header in {"Before and after", "Applied recipe"} else 0
+        if y < 52 + (21 if header else 0) + min(len(lines), 6) * 14 + reserve:
             y = page()
             header = header or section + " (continued)"
         if header:
-            label(36, y - 7, header, 13, True)
-            y -= 28
+            label(36, y - 4, header, 12, True)
+            y -= 21
         for line in lines:
-            if y < 58:
+            if y < 54:
                 y = page()
                 label(36, y, section + " (continued)", 12, True)
-                y -= 21
-            label(36, y, line)
-            y -= 15
-        y -= 7
+                y -= 20
+            label(36, y, line, 10.5)
+            y -= 14
+        y -= 4
     for commands in pages:
         sheet = writer.add_blank_page(width=612, height=792)
         sheet[NameObject("/Resources")] = DictionaryObject({NameObject("/Font"): fonts})
