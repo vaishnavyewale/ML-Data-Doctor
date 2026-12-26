@@ -13,7 +13,7 @@ Base URL `http://127.0.0.1:8000`. Send X-Doctor with value 1 for POST and DELETE
 | POST /api/fresh-analysis | existing workspace, empty JSON | new workspace from the original with no split or applied version |
 | POST /api/upload?extension=.csv | raw file bytes, application/octet-stream. Also accepts .xlsx and .parquet. Optional plain name query and URL-encoded JSON X-Import header | `{"token":"…","columns":["age","city"],"rows":3}` |
 | POST /api/analyze | `{"task":"explore","target":null,"holdout":0,"seed":42}` | Profile object below |
-| POST /api/preview | `{"steps":[{"action":"median","column":"age"}]}` | `{"ticket":"…","after":Profile}` |
+| POST /api/preview | `{"steps":[{"action":"median","column":"age"}]}` | `{"ticket":"…","after":Profile,"alreadyApplied":false}` |
 | POST /api/apply | X-Preview header with latest unused ticket, body {} | array of Version objects |
 | POST /api/restore/{version} | empty JSON, 0 selects the original | version, after and full plan steps |
 | DELETE /api/versions/{version} | inactive leaf only | retained version history |
@@ -24,7 +24,7 @@ Base URL `http://127.0.0.1:8000`. Send X-Doctor with value 1 for POST and DELETE
 | GET /api/library/{id}/versions | account cookie | owned version choices for drift |
 | POST /api/evaluate | experiment options, optional background=true | paired cross-validation or job ID for signed-in RQ execution |
 | POST /api/collect/{id} | empty JSON | completed comparison for the active saved version, idempotent on repeat |
-| GET /api/experiments | page starting at 0 | ten latest runs per page and prior test flag |
+| GET /api/experiments | `page` starting at 0, optional `summary=true` | `tested` and evaluated version numbers in `evaluated`. Full responses add up to ten `runs` and `more` |
 | POST /api/final | run, model, strategy and optional acknowledge | separate reserved test result. Prior inspection requires explicit acknowledgement |
 | POST /api/drift | comparison settings | distribution and schema changes |
 | GET or POST /api/contract | read current rules or test a draft with optional approval | rules or validation result |
@@ -41,12 +41,14 @@ Base URL `http://127.0.0.1:8000`. Send X-Doctor with value 1 for POST and DELETE
 
 Settings defaults match the analyze example. Supervised example `{"task":"classification","target":"renewed","holdout":0.2,"seed":42}`. Regression also needs an outcome and nonzero fraction. Range 0–0.5. Seed is an integer from 0 through 2147483647. For split changes use change-analysis with the same token. The separate fresh-analysis route is retained for explicit copies. Set exclude_missing_target and deduplicate_before_split only after review. Review group, time, shuffle, stratify, identifiers, unavailable and feature_overrides before fitting. Unknown settings and operation fields are rejected.
 
-For example, submit `{"models":["linear","tree"],"metric":"mae","folds":3,"strategy":"selected","compare":false}` for regression. Choose two to five folds. Model keys include linear (logistic for classification), tree, forest and regression-only ridge. A dummy prediction baseline is included. Optional compare adds minimal and recommended preparations. Use the returned run ID with `{"run":"…","model":"tree","strategy":"selected"}` on /api/final only after selection. Changing the algorithm or folds does not change the test split.
+For example, submit `{"models":["linear","tree"],"metric":"mae","folds":3,"strategy":"selected","compare":false}` for regression. Choose two to five folds within the original training profile’s `readiness.maxFolds`. This is an upper bound. Each fold still needs usable predictors, adequate classes and valid split boundaries. Model keys include linear (logistic for classification), tree, forest and regression-only ridge. A dummy prediction baseline is included. Optional compare adds minimal and recommended preparations. Use the returned run ID with `{"run":"…","model":"tree","strategy":"selected"}` on /api/final only after selection. Changing the algorithm or folds does not change the test split.
 
 For /api/rows pass column, condition, q, optional upper for between, sort, descending, size (1–100) and zero-based page. Numeric equality compares values. Contains and starts match literal text. Invalid numeric input returns 422. For /api/contract, evidence selects a violation and page selects the source rows.
 
 ## Objects
 
+- Supervised `readiness.checks` describe blockers, review items and automatic handling. The optional `typical` summary on numerical columns contains zoomed statistics, bins and the outside count. It leaves the full profile unchanged.
+- Preview examples use zero-based source indices. Up to 20 modified rows and 20 removals are shown, with at most five changed cells per row and 120 characters per value. A single known operation can be attributed to a cell. Added and removed columns are reported separately. If `alreadyApplied` is true, skip applying. A valid repeat ticket is consumed without appending another version.
 - Profile contains rows (training or exploration), heldOut, memory in bytes, missing cells, duplicates beyond first, score, columns, sample and issues. Sample is an array of at most ten row arrays in column order with null gaps.
 - Column includes name, dtype, numeric boolean, unique nonmissing count, missing count, stats dictionary and bins of [label, count]. Stats may be empty. Numeric stats omit undefined standard deviations.
 - Issue includes kind, evidence count, nullable column, nullable action, reason and cost. Counts vary by rule, for example excess rows, extreme values or distinct labels.

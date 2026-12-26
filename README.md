@@ -58,13 +58,21 @@ Open [the local application](http://127.0.0.1:8000). Stop with Ctrl+C. Build bef
 4. Preview. The sample now has nine rows and the missing age is 32. Review remaining issues before applying. Each version starts from the original split.
 5. Confirm the lossy step only after reviewing removed rows. Apply and download the bundle in **Compare & Export**. It contains processed training data, an optional holdout, JSON report, history, configuration and a fitted sklearn pipeline. Close the dataset when done.
 
-### Compare models on the same records
+### From exploration to model comparison
 
-1. Choose **Edit setup** on the current dataset. Select regression for a numerical outcome or classification for classes. Review missing labels and confirm any exclusions and duplicate removal. Excluded records remain in the original upload.
-2. Choose **Train/Test Split**. Keep related records together using a group or reserve later dates for time-dependent examples. Exclude information that will be unavailable at prediction time. A new configuration starts from the original bytes. You can reuse compatible steps or start fresh. Review skipped steps and the actual training and test counts.
-3. Preview and apply the plan, even if empty. Saved versions and previous comparisons remain in the same dataset. Explore statistics and recommendations use the full dataset in exploration mode. A re-upload may already contain changes learned from all rows. No check can establish its upstream history.
-4. In **Experiments** choose models, a primary metric and folds. Algorithms share training folds. Each fold learns its own preprocessing. The simple prediction baseline uses the training mean or most common class. Expand **Compare preprocessing strategies** to compare minimal preparation, your saved plan and median filling with standardization.
-5. Review the mean and fold variation. A small difference may be inconclusive. Select one model and use **Evaluate on reserved test** after model selection. Repeated inspection weakens independence, including across related splits. Revisit **Versions & Experiments** or inspect **Activity & Tasks** for completed background comparisons.
+The **Data Quality Score** is 100 × fraction of present cells × fraction of distinct rows. A repeated observation may be legitimate. A score of 100 can still hide an invalid value or a predictor that reveals the outcome. You can train with gaps in predictors when the pipeline handles them.
+
+1. **Choose what to predict.** In **ML Readiness** open **Edit setup**. Choose regression for numbers or classification for labels. Pick the target and reserve test rows. Use groups for related records or a time column to predict later events. Check predictors are available at prediction time. Approve missing-label exclusions and confirmed duplicate removal separately. The app starts from the original upload, even if a saved exploration plan filled that target. Re-uploaded data may already contain global transformations the app cannot detect.
+2. **Prepare your data.** Expand any blocked or pending check. Reuse compatible steps, customize the plan or start fresh. **Review & Apply Recommended Steps** opens a preview. Save the version only after checking the proposed changes. An empty plan is valid. With the saved-plan strategy, remaining numerical gaps use the training mean and text gaps use the most frequent value. The model pipeline one-hot encodes categories. These automatic steps are learned again inside each training fold.
+3. **Train and compare.** In **Experiments**, choose algorithms and compare them on the same folds. Advanced evaluation lets you change the metric and fold count. **Compare preprocessing strategies** also tests minimal preparation and median filling with standardization. Review the reference predictor, fold variation and feature counts. The baseline predicts a training mean or most frequent class without looking at features.
+
+A clear recommendation can preselect a predictive model. You can change it. The baseline requires explicit selection. Use **Evaluate on reserved test** only after model selection. Repeated inspection weakens independence, including across related splits.
+
+**Versions & Experiments** shows each version’s own setup and saved comparisons. Restore a version before preparing a different plan. Saving the same recipe and unchanged result on the active version does not create another version. Use **Activity & Tasks** for completed background work.
+
+### Inspect unusual values
+
+In **Column Analysis**, expand **Advanced statistics** for the full distribution. When extremes compress the chart, **Zoom to typical values** displays observations from Q1 minus 1.5 interquartile ranges through Q3 plus 1.5 ranges. Whiskers span the displayed minimum and maximum. The outside count and histogram percentages use all observed values. Zoom changes only the charts. Use **Full range** to restore the full view.
 
 ## Architecture and capabilities
 
@@ -165,7 +173,9 @@ To review a generated demo locally, leave this command running and open http://1
 ## Manual review checklist
 
 - Upload synthetic employee records. Compare numeric 25 and 25.0 with a padded text key. Check missing cells, retained duplicates and the extreme salary before approving changes.
-- Switch to regression without re-uploading. Confirm exclusions and the actual split. Compare models, read fold details and inspect a final result only after selection.
+- Toggle the typical range. Check that statistics stay fixed. Review modified and removed records and confirm that applying the same plan twice leaves history unchanged.
+- Switch to regression without re-uploading. Check that missing original labels require approval. Confirm the split, automatic steps and unresolved warnings. Compare models, check the preselection and inspect a final result only after selection.
+- Try classification. Check macro scores, the confusion matrix and the warning before any repeated evaluation.
 - Restore a prior version. Reopen the library and check previous experiments, task results, drift, rules and downloads.
 - Inspect the keyboard focus order, cancellation, narrow layouts, dark theme, printed reports and all three static samples. Review known limitations in the [requirements matrix](docs/REQUIREMENTS_MATRIX.md).
 
