@@ -25,6 +25,13 @@ test("sample, columns, dismissal, preview and export", async ({
   await page.getByText("Add duplicate removal").click();
   await page.getByText(/View plan/).click();
   await page.getByText(/Preview changes →/).click();
+  await page.getByText("Changed and removed records").click();
+  await expect(
+    page.getByRole("table", { name: /Modified records/ }),
+  ).toContainText("Median fill");
+  await expect(
+    page.getByRole("table", { name: /Removed records/ }),
+  ).toContainText("Exact duplicate");
   await page.getByText("Apply changes").click();
   const dialog = page.getByRole("dialog");
   await expect(dialog).toContainText("lossy");
@@ -35,6 +42,19 @@ test("sample, columns, dismissal, preview and export", async ({
   const text = await readFile(await (await download).path(), "utf8");
   expect(text.trim().split("\n")).toHaveLength(10);
   expect(text).toContain("32.0,Pune,4,yes");
+  await page
+    .getByRole("button", { name: "Processing Plan", exact: true })
+    .click();
+  await expect(
+    page.getByRole("button", { name: "Move step 2 up" }),
+  ).toBeDisabled();
+  await page.getByText(/Preview changes →/).click();
+  await expect(
+    page.getByRole("heading", { name: "Changes already applied" }),
+  ).toBeVisible();
+  await expect(page.getByRole("button", { name: "Apply changes" })).toHaveCount(
+    0,
+  );
   await page.getByText("Close dataset").click();
 });
 test("mobile upload, errors and supervised split", async ({
@@ -266,4 +286,114 @@ test("resolve missing targets and refit a reused recipe without copying", async 
     .locator("..");
   await expect(result).toContainText(/MAE [0-9].*RMSE/);
   await expect(result).not.toContainText("Accuracy");
+});
+
+test("guided regression, zoom, approval and history", async ({
+  page,
+}, info) => {
+  await page.goto("/");
+  const button = (name: string) =>
+    page.getByRole("button", { name, exact: true });
+  const csv =
+    "employee_id,x,city,salary,years\n" +
+    Array.from({ length: 80 }, (_, i) =>
+      [
+        String(i).padStart(5, "0"),
+        i,
+        i % 2 ? "Pune" : "Goa",
+        i === 79 ? 950000 : 50000 + 100 * i,
+        2 * i + 3,
+      ].join(","),
+    ).join("\n");
+  await page.locator("input[type=file]").setInputFiles({
+    name: "review.csv",
+    mimeType: "text/csv",
+    buffer: Buffer.from(csv),
+  });
+  await page.getByText(/Analyze dataset/).click();
+  await expect(
+    page.getByText("Data Quality Score", { exact: true }).first(),
+  ).toBeVisible();
+  await expect(page.getByText(/80 rows · Exploration mode/)).toBeVisible();
+  await button("Column Analysis").click();
+  await page
+    .getByRole("button", { name: /salary/ })
+    .first()
+    .click();
+  await button("Zoom to typical values").click();
+  await expect(page.getByText(/1 of 80 observations outside/)).toBeVisible();
+  await page.getByText("Advanced statistics", { exact: true }).click();
+  await expect(
+    page.getByText("Interquartile range", { exact: true }),
+  ).toBeVisible();
+  const median = page
+    .locator(".stat-groups dt")
+    .filter({ hasText: /^50th$/ })
+    .locator("..")
+    .locator("dd");
+  await expect(median).toHaveText("53,950");
+  await expect(
+    page.locator(".stat-groups dd").filter({ hasText: /%$/ }),
+  ).toHaveCount(2);
+  await page.screenshot({ path: info.outputPath("zoom.png"), fullPage: true });
+  await button("Full range").click();
+  await expect(page.getByText(/0 of 80 observations outside/)).toBeVisible();
+  await button("ML Readiness").click();
+  await button("Prepare for ML").click();
+  await page
+    .getByRole("dialog")
+    .getByRole("button", { name: "Edit setup" })
+    .click();
+  await page.getByLabel("Objective").selectOption("regression");
+  await page
+    .getByRole("combobox", { name: "Target", exact: true })
+    .selectOption("years");
+  await page.getByText(/Analyze dataset/).click();
+  await button("ML Readiness").click();
+  await expect(
+    page.getByText("Categorical encoding", { exact: false }).first(),
+  ).toContainText("Automatic");
+  await page.screenshot({ path: info.outputPath("guide.png"), fullPage: true });
+  await button("Review & Apply Recommended Steps").click();
+  await button("Apply changes").click();
+  await button("3 · Train and compare").click();
+  await button("Compare models").click();
+  const active = page
+    .getByRole("heading", { name: "3 · Train and compare" })
+    .locator("..");
+  const recommendation = active.locator(".result-summary strong");
+  await expect(recommendation).toHaveText(
+    /Recommended model · (Linear Regression|Decision Tree Regressor)/,
+    { timeout: 20000 },
+  );
+  const linear = (await recommendation.innerText()).includes(
+    "Linear Regression",
+  );
+  await expect(page.getByLabel("Final model")).toHaveValue(linear ? "0" : "1");
+  await expect(active.locator(".model-table tr.recommended th")).toContainText(
+    linear ? "Linear Regression" : "Decision Tree Regressor",
+  );
+  await expect(
+    active.getByText(/lower MAE than the Reference Baseline/),
+  ).toBeVisible();
+  await expect(page.getByRole("heading", { name: /Final test ·/ })).toHaveCount(
+    0,
+  );
+  await page.screenshot({
+    path: info.outputPath("recommendation.png"),
+    fullPage: true,
+  });
+  await page.getByLabel("Final model").selectOption(linear ? "1" : "0");
+  await button("Compare models").click();
+  await expect(
+    page.getByText(
+      linear
+        ? /Selected · Decision Tree Regressor/
+        : /Selected · Linear Regression/,
+    ),
+  ).toBeVisible({ timeout: 20000 });
+  await expect(
+    page.getByText(/Version 1 · active · regression.*Models evaluated/),
+  ).toBeVisible();
+  await expect(button("Older results")).toHaveCount(0);
 });

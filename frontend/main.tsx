@@ -11,7 +11,13 @@ import {
 } from "./client";
 import { Metrics, Sample, Explore } from "./Profile";
 import "./style.css";
-import { Changes, available, Impact } from "./Preparation";
+import {
+  Changes,
+  available,
+  Impact,
+  canMove,
+  skippedReason,
+} from "./Preparation";
 import { Comparison } from "./Comparison";
 import { Review, groupIssues, RemainingFindings } from "./Review";
 import { Help } from "./Help";
@@ -31,7 +37,8 @@ const Lab = lazy(() => import("./Lab").then((m) => ({ default: m.Lab })));
 
 import { actions, actionNames, groups, demo } from "./operations";
 import { approve, Multi, Eligibility } from "./Setup";
-import { Experiments, History } from "./Experiments";
+import { Guide } from "./Guide";
+import { Experiments, History, algorithmName } from "./Experiments";
 function Activity({
   token,
   run,
@@ -46,6 +53,7 @@ function Activity({
     payload: {
       version?: number;
       model?: string;
+      objective?: string;
       best?: string;
       steps?: Step[];
       valid?: boolean;
@@ -89,7 +97,15 @@ function Activity({
               {actionNames[s.action]} · {s.column}
             </p>
           ))}
-          {e.payload.best && <p>Best observed mean · {e.payload.best}</p>}
+          {e.payload.best && (
+            <p>
+              Best observed mean ·{" "}
+              {algorithmName(e.payload.best, e.payload.objective)}
+            </p>
+          )}
+          {e.kind === "final" && e.payload.model && (
+            <p>{algorithmName(e.payload.model, e.payload.objective)}</p>
+          )}
           {e.payload.valid != null && (
             <p>{e.payload.valid ? "Passed" : "Violations detected"}</p>
           )}
@@ -444,6 +460,14 @@ function App() {
     edit(step.action === "deduplicate" ? [step, ...steps] : [...steps, step]);
   }
 
+  function previewPlan(next: Step[]) {
+    run("Fitting steps", async () => {
+      const proposal = await call<Preview>("preview", token, { steps: next });
+      plan(next);
+      show(proposal.alreadyApplied ? { ...proposal, ticket: "" } : proposal);
+      go(4);
+    });
+  }
   const after = preview?.after;
   const features = source?.columns.filter((x) => x !== target) ?? [];
   const earlier = editing === null ? steps : steps.slice(0, editing);
@@ -612,7 +636,11 @@ function App() {
             </>
           ) : !p || changing ? (
             <article className="max-w-2xl mx-auto mt-12 space-y-4">
-              <small>SET UP ANALYSIS</small>
+              <small>
+                {task === "explore"
+                  ? "SET UP ANALYSIS"
+                  : "1 · Choose what to predict"}
+              </small>
               <h2>{file}</h2>
               <p>
                 {source.rows} rows · {source.columns.length} columns
@@ -938,15 +966,7 @@ function App() {
                           )
                         )
                           kept.push(step);
-                        else
-                          omissions.push(
-                            actionNames[step.action] +
-                              " / " +
-                              (step.column ?? "rows") +
-                              (step.column === target
-                                ? " cannot transform the target"
-                                : " is incompatible with the new training data or role"),
-                          );
+                        else omissions.push(skippedReason(analysis, step));
                       }
                     skip(omissions);
                     plan(kept);
@@ -991,7 +1011,7 @@ function App() {
                 </small>
                 <h1>{file}</h1>
               </div>
-              {target && (
+              {target && tab !== 7 && (
                 <p>
                   {p.rows} training · {p.heldOut} test · {p.unlabelled || 0}{" "}
                   unlabelled and {p.duplicatesExcluded || 0} duplicates
@@ -999,9 +1019,14 @@ function App() {
                 </p>
               )}
               {!!skipped.length && (
-                <p className="warning">
-                  Skipped during reuse · {skipped.join(". ")}
-                </p>
+                <details open>
+                  <summary>Steps skipped during reuse</summary>
+                  <ul>
+                    {skipped.map((message) => (
+                      <li key={message}>{message}</li>
+                    ))}
+                  </ul>
+                </details>
               )}
               <Navigation
                 tab={tab}
@@ -1020,22 +1045,33 @@ function App() {
               {[0, 2, 3, 14, 5, 7, 10].includes(tab) && (
                 <details open>
                   <summary>
-                    ML objective · {task} {target} · {p.rows} training /{" "}
-                    {p.heldOut} held out
+                    {target
+                      ? "1 · Choose what to predict"
+                      : p.rows.toLocaleString() + " rows · Exploration mode"}
                   </summary>
                   <p>
                     {target
-                      ? "Split method: " +
-                        p.readiness.strategy +
-                        ". Only the training partition enters cross-validation."
-                      : "To run experiments, choose classification or regression, a target and a test fraction before analysis. Apply a preview to create a version."}{" "}
-                    Split changes require a fresh analysis of the original
-                    records.
+                      ? "Changing your objective or split starts from the original records."
+                      : "Choose classification or regression to train models. Exploration uses all rows."}
                   </p>
                   <button type="button" onClick={editSetup}>
                     Edit setup
                   </button>
                 </details>
+              )}
+              {(tab === 5 || (tab === 7 && !!target && (!head || dirty))) && (
+                <Guide
+                  original={p}
+                  profile={head && source.after ? source.after : p}
+                  head={head}
+                  dirty={dirty}
+                  steps={steps}
+                  rejected={rejected}
+                  token={token}
+                  visit={go}
+                  setup={editSetup}
+                  preview={(next) => previewPlan(next)}
+                />
               )}
               {tab === 12 && <Relationships p={p} token={token} run={run} />}
               {[10, 13].includes(tab) && (
@@ -1076,25 +1112,14 @@ function App() {
                 <History
                   key={String(head) + "-" + runRevision}
                   sourceRows={source.rows}
+                  setup={editSetup}
+                  restore={restore}
                   visit={go}
                   token={token}
                   head={head}
                   run={run}
                   history={history}
                 />
-              )}
-              {tab === 5 && (
-                <p>
-                  Assessing{" "}
-                  {head ? "applied version " + head : "original training rows"}{" "}
-                  ·{" "}
-                  <button type="button" onClick={() => go(2)}>
-                    Review issues
-                  </button>{" "}
-                  <button type="button" onClick={() => go(3)}>
-                    Prepare features
-                  </button>
-                </p>
               )}
               {tab === 5 && <Readiness p={head ? (source.after ?? p) : p} />}
               {tab === 6 && <Explorer token={token} run={run} />}
@@ -1138,6 +1163,15 @@ function App() {
               {tab === 0 && (
                 <>
                   <Metrics p={p} />
+                  {target && (
+                    <button
+                      type="button"
+                      className="primary"
+                      onClick={() => go(5)}
+                    >
+                      2 · Prepare for ML
+                    </button>
+                  )}
                   <Overview p={p} />
                   <Sample
                     p={p}
@@ -1343,10 +1377,10 @@ function App() {
                       </button>
                     )}
                     <h2 id="processing-plan">Processing Plan</h2>
-                    <p>{steps.length} treatments</p>
                     <p>
-                      Each version starts from the original split. Use the up
-                      arrow to change order. Deduplication runs first.
+                      {steps.length} processing{" "}
+                      {steps.length === 1 ? "step" : "steps"} · Deduplication
+                      runs first. Move independent steps with the arrows.
                     </p>
                     {!steps.length && (
                       <p>
@@ -1355,63 +1389,68 @@ function App() {
                       </p>
                     )}
                     {steps.map((s, i) => (
-                      <div
-                        className="flex flex-wrap items-center justify-between mb-3 gap-2"
-                        key={JSON.stringify(s)}
-                      >
+                      <div className="plan-row" key={JSON.stringify(s)}>
                         <span title={actions[s.action]}>
-                          {i + 1}. {actionNames[s.action]} ·{" "}
-                          {s.column ?? "rows"} {s.value}
+                          <b>
+                            {i + 1}. {actionNames[s.action]}
+                          </b>
+                          <br />
+                          {s.column ?? "Entire dataset"} {s.value}
                         </span>
-                        {s.column && (
-                          <button
-                            type="button"
-                            onClick={() => {
-                              select(s.column ?? "");
-                              pick(s.action);
-                              parameterize(s.value ?? "");
-                              setEditing(i);
-                              go(3);
-                            }}
-                          >
-                            Edit
-                          </button>
-                        )}
-                        {i > 0 &&
-                          s.action !== "deduplicate" &&
-                          steps[i - 1].action !== "deduplicate" && (
+                        <div className="step-controls">
+                          {!s.column && <span />}
+                          {s.column && (
                             <button
                               type="button"
-                              aria-label={"Move step " + (i + 1) + " up"}
+                              onClick={() => {
+                                select(s.column ?? "");
+                                pick(s.action);
+                                parameterize(s.value ?? "");
+                                setEditing(i);
+                                go(3);
+                              }}
+                            >
+                              Edit
+                            </button>
+                          )}
+                          {[-1, 1].map((delta) => (
+                            <button
+                              key={delta}
+                              type="button"
+                              aria-label={
+                                "Move step " +
+                                (i + 1) +
+                                (delta < 0 ? " up" : " down")
+                              }
+                              disabled={!canMove(p, steps, i, delta)}
                               onClick={() => {
                                 const next = [...steps];
-                                [next[i - 1], next[i]] = [s, next[i - 1]];
+                                [next[i], next[i + delta]] = [
+                                  next[i + delta],
+                                  next[i],
+                                ];
                                 edit(next);
                               }}
                             >
-                              ↑
+                              {delta < 0 ? "↑" : "↓"}
                             </button>
-                          )}
-                        <button
-                          type="button"
-                          onClick={() => edit(steps.filter((_, j) => i !== j))}
-                        >
-                          Remove
-                        </button>
+                          ))}
+                          <button
+                            type="button"
+                            onClick={() =>
+                              edit(steps.filter((_, j) => i !== j))
+                            }
+                          >
+                            Remove
+                          </button>
+                        </div>
                       </div>
                     ))}
                     <button
                       type="button"
                       className="primary"
                       disabled={editing !== null}
-                      onClick={() =>
-                        run("Fitting steps", async () => {
-                          show(
-                            await call<Preview>("preview", token, { steps }),
-                          );
-                          go(4);
-                        })
-                      }
+                      onClick={() => previewPlan(steps)}
                     >
                       Preview changes →
                     </button>
@@ -1423,7 +1462,11 @@ function App() {
                   {after && preview ? (
                     <>
                       <h2>
-                        {preview.ticket ? "Proposed result" : "Applied result"}
+                        {preview.alreadyApplied
+                          ? "Changes already applied"
+                          : preview.ticket
+                            ? "Proposed result"
+                            : "Applied result"}
                       </h2>
                       <p>
                         Steps in order ·{" "}
@@ -1436,9 +1479,18 @@ function App() {
                       </p>
                       <p>
                         {after.affected} affected rows · {after.removed} removed
-                        · ML readiness: {after.readiness.status}
+                        · Data Quality Score {after.score}/100
                       </p>
-                      {needsReview && (
+                      {target && !preview.ticket && (
+                        <button
+                          type="button"
+                          className="primary"
+                          onClick={() => go(7)}
+                        >
+                          3 · Train and compare
+                        </button>
+                      )}
+                      {needsReview && !!preview.ticket && (
                         <p className="warning">
                           Review changes before applying. Row removal,
                           conversion and grouping can lose information. Remove

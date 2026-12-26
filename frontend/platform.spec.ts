@@ -26,7 +26,9 @@ test("library, analysis, version, evaluation, drift and contracts", async ({
   await page.getByLabel("Target").selectOption("y");
   await page.getByText(/Analyze dataset/).click();
   await button("ML Readiness").click();
-  await expect(page.getByText("Leakage review")).toBeVisible();
+  await expect(
+    page.getByRole("heading", { name: "Leakage review" }),
+  ).toBeVisible();
   await page.screenshot({ path: info.outputPath("tablet.png") });
   await page.getByText(/Feature Preparation ·/).click();
   await page.getByLabel("Operation").selectOption("scale");
@@ -71,11 +73,21 @@ test("library, analysis, version, evaluation, drift and contracts", async ({
     path: info.outputPath("experiments.png"),
     fullPage: true,
   });
+  await page.getByText(/Advanced evaluation ·/).click();
   await page.getByLabel("Cross-validation folds").selectOption("2");
   await expect(page.getByText(/Settings changed/)).toBeVisible();
   await button("Data Changes & Drift").click();
   await button("Measure drift").click();
   await expect(button("Drift PDF")).toBeVisible();
+  await page
+    .locator("details")
+    .filter({ has: page.locator("summary").filter({ hasText: /^x .*PSI/ }) })
+    .locator("summary")
+    .first()
+    .click();
+  await expect(
+    page.getByRole("table", { name: "Smoothed proportions by reference bin" }),
+  ).toContainText(/Below .*%/);
   await button("Data Validation Rules").click();
   await expect(page.getByRole("checkbox", { name: "Enable x" })).toBeChecked();
   await page.getByLabel("Allow missing values").check();
@@ -94,8 +106,24 @@ test("library, analysis, version, evaluation, drift and contracts", async ({
   await expect(
     page.getByText(/64 training rows, 0 missing cells/),
   ).toBeVisible();
+  await page.getByLabel("Background task").selectOption("evaluation");
+  await page
+    .getByRole("combobox", { name: "Algorithm", exact: true })
+    .selectOption("tree");
+  await button("Queue task").click();
+  await expect(button("Inspect")).toHaveCount(2, { timeout: 25000 });
+  await button("Inspect").first().click();
+  const job = page.getByRole("table", { name: "Mean across training folds" });
+  await expect(job).toContainText("Decision Tree Classifier");
+  await expect(job).toContainText("Reference Baseline");
+  await expect(job).not.toContainText("Logistic Regression");
+  await button("Save comparison to history").click();
+  await expect(page.getByText(/Saved in Versions & Experiments/)).toBeVisible();
+  await button("Save comparison to history").click();
   await button("Activity History").click();
   await expect(button("View recent events")).toBeVisible();
+  await button("View recent events").click();
+  await expect(page.getByText(/Model comparison completed/)).toHaveCount(2);
   await button("Close dataset").click();
   await button("Open").click();
   await button("Compare & export").click();

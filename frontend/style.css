@@ -661,3 +661,118 @@ th {
   overflow-wrap: normal;
   font-variant-numeric: tabular-nums;
 }
+
+.stat-groups {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 13rem), 1fr));
+  gap: 1rem;
+  margin: 1rem 0;
+}
+.stat-groups dl div,
+.check-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 0.55rem;
+  padding: 0.38rem 0;
+  border-bottom: 1px solid #88999955;
+}
+.stat-groups dd {
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  font-weight: 600;
+}
+.stat-groups :is(dd, dt),
+.plan-row > span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.decision {
+  display: inline-block;
+  padding: 0.25rem 0.55rem;
+  border-radius: 6px;
+  font-size: 0.88rem;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.keep {
+  background: #dcf6ef;
+  color: #115443;
+}
+.remove {
+  background: #ffebcb;
+  color: #744000;
+}
+.plan-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 0.6rem;
+  align-items: center;
+  padding: 0.7rem 0;
+  border-bottom: 1px solid #85969655;
+}
+.step-controls {
+  display: grid;
+  grid-template-columns: 3.6rem 2.7rem 2.7rem 5.3rem;
+  gap: 0.3rem;
+}
+.step-controls button {
+  padding: 0.42rem 0.2rem;
+  min-height: 40px;
+}
+@media (max-width: 680px) {
+  .plan-row {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.result-summary {
+  border-left: 4px solid var(--accent);
+  padding: 0.75rem 1rem;
+  background: color-mix(in srgb, var(--accent) 7%, transparent);
+}
+.result-summary strong {
+  font-size: 1.15rem;
+}
+.model-table .recommended :is(th, td) {
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+  font-weight: 700;
+}
+.metric-cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(8rem, 1fr));
+  gap: 0.6rem;
+}
+.metric-cards > div {
+  border: 1px solid #809f9f66;
+  border-radius: 8px;
+  padding: 0.6rem;
+}
+.metric-cards b {
+  display: block;
+  font-size: 1.1rem;
+  font-variant-numeric: tabular-nums;
+}
+
+summary:has(.check-row) {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+summary:has(.check-row)::before {
+  content: "▸";
+}
+details[open] > summary:has(.check-row)::before {
+  content: "▾";
+}
+.check-row {
+  flex: 1;
+  min-width: 0;
+}
+.check-row b {
+  font-size: 0.88rem;
+}
+.stat-groups h4 {
+  font-weight: 650;
+  color: var(--accent);
+}

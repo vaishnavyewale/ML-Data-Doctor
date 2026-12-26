@@ -81,7 +81,14 @@ function Affected({ issue, token }: { issue: Issue; token: string }) {
                     <th>{data.indices[i]}</th>
                     {data.groups && (
                       <td>
-                        {data.groups[i]} · {data.kept?.[i] ? "Keep" : "Remove"}
+                        <span
+                          className={
+                            data.kept?.[i] ? "decision keep" : "decision remove"
+                          }
+                        >
+                          {data.groups[i]} ·{" "}
+                          {data.kept?.[i] ? "Keep" : "Remove"}
+                        </span>
                       </td>
                     )}
                     {data.proposed && <td>{data.proposed[i]}</td>}
@@ -156,14 +163,15 @@ export function groupIssues(profile: Profile) {
     const section = isKey ? "Identifiers" : tail ? "Outliers" : category(i);
     const key = JSON.stringify([
       i.column,
-      section === "Outliers" && ["skew", "outliers"].includes(i.kind)
-        ? "tails"
-        : isKey
-          ? "key"
-          : (i.action ??
-            (["inconsistent labels", "whitespace"].includes(i.kind)
-              ? "normalize"
-              : i.kind)),
+      i.group ??
+        (section === "Outliers" && ["skew", "outliers"].includes(i.kind)
+          ? "tails"
+          : isKey
+            ? "key"
+            : (i.action ??
+              (["inconsistent labels", "whitespace"].includes(i.kind)
+                ? "normalize"
+                : i.kind))),
     ]);
     const rows = groups.get(section) ?? new Map<string, number[]>();
     rows.set(key, [...(rows.get(key) ?? []), index]);

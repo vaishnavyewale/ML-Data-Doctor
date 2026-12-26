@@ -2,6 +2,7 @@ export type Runner = (label: string, fn: () => Promise<void>) => void;
 export type LibraryItem = { name: string; id: string; created: number };
 export type Step = { value?: string; action: string; column: string | null };
 export type Issue = {
+  group?: string;
   risk?: string;
   examples?: number[];
   severity: string;
@@ -35,14 +36,24 @@ export type Profile = {
   }[];
   changedExamples?: {
     row: number;
-    cells: { column: string; before: string | null; after: string | null }[];
+    cells: {
+      operation?: string | null;
+      column: string;
+      before: string | null;
+      after: string | null;
+    }[];
   }[];
   removedExamples?: number[];
+  removedKeys?: (string | null)[];
+  removedKey?: string;
+  modifiedCells?: number;
+  modifiedRows?: number;
   removedColumns?: string[];
   addedColumns?: string[];
   affected?: number;
   removed?: number;
   readiness: {
+    checks?: { title: string; state: string; detail: string }[];
     unusable?: string[];
     needsEncoding?: string[];
     featureCount?: number;
@@ -53,6 +64,7 @@ export type Profile = {
     categories: Record<string, number | null>;
     weights: Record<string, number>;
     deductions: Record<string, number>;
+    maxFolds?: number;
     blockers: string[];
     risks: { status: string; column: string; reason: string }[];
   };
@@ -86,6 +98,11 @@ export type Profile = {
     unique: number;
     missing: number;
     stats: Record<string, number>;
+    typical?: {
+      stats: Record<string, number>;
+      bins: [string, number][];
+      outside: number;
+    } | null;
     bins: [string, number][];
   }[];
 };
@@ -109,6 +126,7 @@ export type Config = {
   deduplicate_before_split?: boolean;
 };
 export type Version = {
+  preparation?: { blockers: string[]; warnings: boolean; automatic: boolean };
   trainingRows?: number;
   testingRows?: number;
   initialScore?: number;
@@ -135,7 +153,11 @@ export type Upload = {
   columns: string[];
   rows: number;
 };
-export type Preview = { ticket: string; after: Profile };
+export type Preview = {
+  alreadyApplied?: boolean;
+  ticket: string;
+  after: Profile;
+};
 export async function call<T>(
   path: string,
   token = "",

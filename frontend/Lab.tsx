@@ -1,4 +1,4 @@
-import { number } from "./Experiments";
+import { number, ModelTable, modes, algorithmName } from "./Experiments";
 import { useState, useEffectEvent, useEffect } from "react";
 import {
   Bar,
@@ -19,59 +19,61 @@ import {
 export function Readiness({ p }: { p: Profile }) {
   const r = p.readiness;
   return (
-    <div className="grid lg:grid-cols-2 gap-4">
+    <div className="grid gap-4">
       <article>
-        <small>ML READINESS · HEURISTIC</small>
-        <h2>{r.status}</h2>
-        <p>
-          {r.score === null
-            ? "Select a supervised task for an overall score."
-            : r.score + " / 100 · " + r.strategy + " split"}{" "}
-          · Predictive quality remains unknown.
-        </p>
-        {Object.entries(r.categories).map(([k, v]) => (
-          <div className="bar" key={k}>
-            <span>{k}</span>
-            {v === null ? (
-              <span>Unknown</span>
-            ) : (
-              <>
-                <meter min={0} max={100} value={v} />
-                <b>{v.toFixed(1)}</b>
-              </>
-            )}
-          </div>
-        ))}
         <details>
-          <summary>Weights and deductions</summary>
+          <summary>Advanced readiness score · heuristic</summary>
           <p>
-            Weighted mean over known categories. Critical findings override it.
-            Usability counts varying predictors after excluding protected roles.
-            Categorical inputs can be encoded. Unknown leakage is omitted from
-            the weighted average. Sample reaches 100 at the larger of 30 rows
-            and five per input feature. This heuristic cannot establish
-            statistical power. Redundancy loses ten points per detected
-            duplicate column or high Pearson correlation (absolute value at
-            least 0.95, sampled within the first 16 columns).
+            {r.score === null
+              ? "Select a supervised task for an overall score."
+              : r.score + " / 100 · " + r.strategy + " split"}{" "}
+            · Predictive quality remains unknown.
           </p>
-          {Object.entries(r.deductions).map(([k, v]) => (
-            <p key={k}>
-              {k} · {number(v)} points deducted · weight {r.weights[k]}
-            </p>
+          {Object.entries(r.categories).map(([k, v]) => (
+            <div className="bar" key={k}>
+              <span>{k}</span>
+              {v === null ? (
+                <span>Unknown</span>
+              ) : (
+                <>
+                  <meter min={0} max={100} value={v} />
+                  <b>{v.toFixed(1)}</b>
+                </>
+              )}
+            </div>
           ))}
-        </details>
-        {r.classes && (
-          <>
-            <h3>Training classes</h3>
-            {Object.entries(r.classes).map(([k, v]) => (
-              <div className="bar" key={k}>
-                <span>{k}</span>
-                <meter max={p.rows} value={v} />
-                {v}
-              </div>
+          <details>
+            <summary>Weights and deductions</summary>
+            <p>
+              Weighted mean over known categories. Critical findings override
+              it. Usability counts varying predictors after excluding protected
+              roles. Categorical inputs can be encoded. Unknown leakage is
+              omitted from the weighted average. Sample reaches 100 at the
+              larger of 30 rows and five per input feature. This heuristic
+              cannot establish statistical power. Redundancy loses ten points
+              per detected duplicate column or high Pearson correlation
+              (absolute value at least 0.95, sampled within the first 16
+              columns).
+            </p>
+            {Object.entries(r.deductions).map(([k, v]) => (
+              <p key={k}>
+                {k} · {number(v)} points deducted · weight {r.weights[k]}
+              </p>
             ))}
-          </>
-        )}
+          </details>
+          {r.classes && (
+            <>
+              <h3>Training classes</h3>
+              {Object.entries(r.classes).map(([k, v]) => (
+                <div className="bar" key={k}>
+                  <span>{k}</span>
+                  <meter max={p.rows} value={v} />
+                  {v}
+                </div>
+              ))}
+            </>
+          )}
+        </details>
       </article>
       <article>
         <h2>Leakage review</h2>
@@ -83,7 +85,7 @@ export function Readiness({ p }: { p: Profile }) {
           </p>
         )}
         {!!r.needsEncoding?.length && (
-          <p>Consider encoding · {r.needsEncoding.join(", ")}</p>
+          <p>Automatic fold encoding · {r.needsEncoding.join(", ")}</p>
         )}
         {!!r.unusable?.length && (
           <p>Check constant or empty predictors · {r.unusable.join(", ")}</p>
@@ -107,7 +109,7 @@ export function Readiness({ p }: { p: Profile }) {
           joins. Statistical association alone cannot establish leakage.
         </p>
       </article>
-      <article className="lg:col-span-2">
+      <article>
         <h2>Feature relationships</h2>
         <p>
           Up to 16 columns · {p.relationships.sampleRows} rows ·{" "}
@@ -341,6 +343,7 @@ export function Explorer({ token, run }: { token: string; run: Runner }) {
 }
 
 type Experiment = {
+  settings?: { task: string };
   note: string;
   results: {
     model: string;
@@ -348,6 +351,28 @@ type Experiment = {
     summary: Record<string, { mean: number; sd: number; delta: number } | null>;
     folds: { features: number; validation: number; matrix?: number[][] }[];
   }[];
+};
+export function driftShare(v?: number) {
+  return v == null ? "Unavailable" : (v * 100).toFixed(2) + "%";
+}
+function driftBin(edges: number[] | undefined, i: number) {
+  if (!edges) return "Bin " + (i + 1);
+  const format = (v: number) =>
+    v.toLocaleString("en", { maximumSignificantDigits: 7 });
+  if (i === 0) return "Below " + format(edges[0]);
+  if (i === edges.length) return "Equal to " + format(edges[i - 1]);
+  if (i > edges.length) return "Above " + format(edges[edges.length - 1]);
+  const a = edges[i - 1],
+    b = edges[i];
+  return format(a) === format(b)
+    ? a + " to < " + b
+    : format(a) + " to < " + format(b);
+}
+const taskNames: Record<string, string> = {
+  profile: "Analyze dataset",
+  preprocess: "Prepare dataset",
+  evaluation: "Evaluate models",
+  drift: "Check data changes",
 };
 type Drift = {
   referenceName: string;
@@ -371,6 +396,7 @@ type Drift = {
     psi?: number;
     js?: number;
     missingDelta: number;
+    boundaries?: number[];
     reference?: number[];
     current?: number[];
   }[];
@@ -647,7 +673,7 @@ export function Lab({
                   <ResponsiveContainer width="100%" height={190}>
                     <BarChart
                       data={f.reference.map((v, i) => ({
-                        i,
+                        i: i + 1,
                         Reference: v,
                         Current: f.current?.[i],
                       }))}
@@ -656,13 +682,31 @@ export function Lab({
                         stroke="var(--axis)"
                         tick={{ fill: "var(--axis)" }}
                         dataKey="i"
+                        height={44}
+                        minTickGap={20}
+                        label={{
+                          value: "Reference bin",
+                          position: "insideBottom",
+                          offset: 0,
+                          fill: "var(--axis)",
+                        }}
                       />
                       <YAxis
+                        tickFormatter={driftShare}
                         stroke="var(--axis)"
                         tick={{ fill: "var(--axis)" }}
                       />
-                      <Tooltip />
-                      <Bar dataKey="Reference" fill="#157968" />
+                      <Tooltip
+                        labelFormatter={(v) =>
+                          driftBin(f.boundaries, Number(v) - 1)
+                        }
+                        formatter={(v) => driftShare(Number(v))}
+                      />
+                      <Bar
+                        name="Reference"
+                        dataKey="Reference"
+                        fill="#157968"
+                      />
                       <Bar dataKey="Current" fill="#df8d34" />
                     </BarChart>
                   </ResponsiveContainer>
@@ -681,9 +725,11 @@ export function Lab({
                       <tbody>
                         {f.reference.map((v, i) => (
                           <tr key={String(i) + v}>
-                            <th>{i}</th>
-                            <td>{number(v)}</td>
-                            <td>{number(f.current?.[i])}</td>
+                            <th>
+                              {i + 1} · {driftBin(f.boundaries, i)}
+                            </th>
+                            <td>{driftShare(v)}</td>
+                            <td>{driftShare(f.current?.[i])}</td>
                           </tr>
                         ))}
                       </tbody>
@@ -811,7 +857,9 @@ export function Lab({
             Background task
             <select value={kind} onChange={(e) => job(e.target.value)}>
               {["profile", "preprocess", "evaluation", "drift"].map((x) => (
-                <option key={x}>{x}</option>
+                <option key={x} value={x}>
+                  {taskNames[x]}
+                </option>
               ))}
             </select>
           </label>
@@ -882,14 +930,8 @@ export function Lab({
             <div className="entry" key={j.id}>
               <div>
                 <b>
-                  {j.kind === "profile"
-                    ? "Data profile"
-                    : j.kind === "preprocess"
-                      ? "Plan preview"
-                      : j.kind === "evaluation"
-                        ? "Model evaluation"
-                        : "Drift analysis"}{" "}
-                  / {j.version ? "v" + j.version : "original partition"} /{" "}
+                  {taskNames[j.kind]} /{" "}
+                  {j.version ? "v" + j.version : "original partition"} /{" "}
                   {j.state}
                 </b>
                 <p>
@@ -976,7 +1018,7 @@ export function Lab({
                           result: TaskResult | null;
                         }>("job/" + j.id)),
                         name:
-                          j.kind +
+                          taskNames[j.kind] +
                           " / v" +
                           j.version +
                           " / " +
@@ -996,17 +1038,27 @@ export function Lab({
                 {details.name} / {details.state}
               </h3>
               <p>{taskSummary(details.result)}</p>
+              {details.result?.results && (
+                <ModelTable
+                  rows={(details.result as Experiment).results}
+                  cls={
+                    (details.result as Experiment).settings?.task ===
+                      "classification" ||
+                    !!(details.result as Experiment).results[0]?.summary
+                      .accuracy
+                  }
+                />
+              )}
               {details.result?.results &&
                 (details.result as Experiment).results.map((x) => (
                   <section key={x.model + ":" + x.strategy}>
                     <h4>
-                      {x.model} · {x.strategy}
+                      {algorithmName(
+                        x.model,
+                        (details.result as Experiment).settings?.task,
+                      )}{" "}
+                      · {modes[x.strategy]}
                     </h4>
-                    {Object.entries(x.summary).map(([k, v]) => (
-                      <p key={k}>
-                        {k} · {v ? number(v.mean) : "Unavailable"}
-                      </p>
-                    ))}
                     <details>
                       <summary>Advanced fold diagnostics</summary>
                       <pre>{JSON.stringify(x.folds, null, 2)}</pre>

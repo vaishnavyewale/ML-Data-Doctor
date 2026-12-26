@@ -1,3 +1,4 @@
+import { actionNames } from "./operations";
 import type { Profile, Step } from "./client";
 
 const numbers = [
@@ -122,29 +123,139 @@ export function Impact({
   );
 }
 
+export function canMove(
+  p: Profile,
+  steps: Step[],
+  index: number,
+  offset: number,
+) {
+  const to = index + offset;
+  if (
+    to < 0 ||
+    to >= steps.length ||
+    steps[index].action === "deduplicate" ||
+    steps[to].action === "deduplicate"
+  )
+    return false;
+  const ordered = [...steps];
+  [ordered[index], ordered[to]] = [ordered[to], ordered[index]];
+  return ordered.every((s, i) =>
+    available(p, ordered.slice(0, i), s.column ?? "", s.action),
+  );
+}
+export function skippedReason(p: Profile, s: Step) {
+  const col = p.columns.find((c) => c.name === s.column);
+  if (s.action === "deduplicate")
+    return p.duplicatesExcluded
+      ? "Duplicate rows were already handled before splitting."
+      : "No exact duplicates remain in training.";
+  const name = actionNames[s.action] + " · " + s.column;
+  if (col?.role === "target")
+    return name + " was skipped. Feature steps cannot transform the target.";
+  if (!col) return name + " was skipped because this column is absent.";
+  if (col.role !== "feature")
+    return (
+      name +
+      " was skipped because the column is " +
+      (col.role === "identifier"
+        ? "a protected identifier"
+        : "excluded from model inputs") +
+      "."
+    );
+  if ([...fills, "indicator"].includes(s.action) && !col.missing)
+    return name + " was skipped because no training values are missing.";
+  if (s.action === "onehot" && col.unique > 32)
+    return name + " exceeds the limit of 32 categories.";
+  if (s.action === "onehot" && col.missing)
+    return name + " needs missing categories filled first.";
+  if (!col.unique)
+    return name + " has no observed training values to learn from.";
+  if (s.action === "clip")
+    return (
+      name + " needs at least five observed values and three distinct values."
+    );
+  return (
+    name +
+    " was skipped. Check its " +
+    (col.numeric ? "numeric" : "text") +
+    " type and preceding steps in Feature Preparation."
+  );
+}
+
 export function Changes({ after }: { after: Profile }) {
+  const cells =
+    after.changedExamples?.flatMap((row) =>
+      row.cells.map((c) => ({ ...c, row: row.row })),
+    ) ?? [];
+  const removed = after.removedExamples ?? [];
   return (
     <details>
       <summary>Changed and removed records</summary>
       <p>
-        Source indices start at zero. Up to 20 rows per list, five cells per
-        changed row and 120 characters per value. Schema changes are listed
-        separately.
+        Source indices start at zero. Previews show up to 20 rows per table,
+        five changes per row and 120 characters per value.
       </p>
-      <p>Removed indices · {after.removedExamples?.join(", ") || "None"}</p>
+      <div className="overflow-auto">
+        <table>
+          <caption>
+            Modified records · {cells.length} of{" "}
+            {after.modifiedCells ?? cells.length} changed cells shown
+          </caption>
+          <thead>
+            <tr>
+              <th>Source index</th>
+              <th>Column</th>
+              <th>Previous</th>
+              <th>New</th>
+              <th>Operation</th>
+            </tr>
+          </thead>
+          <tbody>
+            {cells.map((c) => (
+              <tr key={c.row + ":" + c.column}>
+                <th>{c.row}</th>
+                <td>{c.column}</td>
+                <td>
+                  <del>{c.before ?? "Missing"}</del>
+                </td>
+                <td>
+                  <ins>{c.after ?? "Missing"}</ins>
+                </td>
+                <td>
+                  {c.operation ? actionNames[c.operation] : "See ordered plan"}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      <div className="overflow-auto">
+        <table>
+          <caption>
+            Removed records · {removed.length} of {after.removed ?? 0} shown
+          </caption>
+          <thead>
+            <tr>
+              <th>Source index</th>
+              {after.removedKey && <th>{after.removedKey}</th>}
+              <th>Removal reason</th>
+            </tr>
+          </thead>
+          <tbody>
+            {removed.map((id, i) => (
+              <tr key={id}>
+                <th>{id}</th>
+                {after.removedKey && (
+                  <td>{after.removedKeys?.[i] ?? "Missing"}</td>
+                )}
+                <td>Exact duplicate · first occurrence kept</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
       <p>Removed columns · {after.removedColumns?.join(", ") || "None"}</p>
       <p>Added columns · {after.addedColumns?.join(", ") || "None"}</p>
-      {after.changedExamples?.map((r) => (
-        <p key={r.row}>
-          Index {r.row} ·{" "}
-          {r.cells.map((c) => (
-            <span key={c.column}>
-              {c.column} <del>{c.before ?? "Missing"}</del> →{" "}
-              <ins>{c.after ?? "Missing"}</ins>{" "}
-            </span>
-          ))}
-        </p>
-      ))}
     </details>
   );
 }

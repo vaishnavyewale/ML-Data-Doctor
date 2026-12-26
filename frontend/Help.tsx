@@ -24,11 +24,15 @@ const topics = [
   ],
   [
     "Why is model comparison disabled?",
-    "Configure a supervised split and resolve blockers. Preview and apply a version, even with no steps. Use enough examples of every class for your chosen folds.",
+    "Choose a target and reserve test rows in Edit setup. Open ML Readiness to fix blockers, then preview and save a plan, even if it has no steps. A perfect quality score is optional. Gaps in predictors and text categories can be handled automatically inside each training fold.",
   ],
   [
     "How do I compare models?",
-    "Select algorithms and a primary metric in Experiments. Cross-validation rotates training and validation rows while retaining the same final test set. Equal results may reflect automatic filling or encoding.",
+    "Select algorithms in Experiments and run the comparison. Cross-validation checks each model on the same unseen portions of the training rows. Equal scores can reflect similar automatic filling or encoding.",
+  ],
+  [
+    "Why is there no recommended model?",
+    "The Reference Baseline predicts without using your input features. Similar scores or inconsistent improvements across folds make a winner hard to justify. Check which inputs are useful before using your reserved test rows.",
   ],
   [
     "How do I understand my results?",

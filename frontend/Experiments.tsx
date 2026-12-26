@@ -67,7 +67,7 @@ type Run = {
   matrix?: number[][];
   classes?: string[];
 };
-type Log = { runs: Run[]; tested: boolean };
+type Log = { runs: Run[]; tested: boolean; more: boolean; evaluated: number[] };
 type Base = { token: string; head: number; history: Version[]; run: Runner };
 const labels: Record<string, string> = {
   accuracy: "Accuracy",
@@ -82,7 +82,7 @@ const labels: Record<string, string> = {
   roc_auc: "ROC AUC",
   average_precision: "Average precision",
 };
-const modes: Record<string, string> = {
+export const modes: Record<string, string> = {
   selected: "Your saved plan",
   minimal: "Minimal preparation",
   recommended: "Median and standardization",
@@ -92,8 +92,25 @@ const names = (cls: boolean): Record<string, string> => ({
   tree: cls ? "Decision Tree Classifier" : "Decision Tree Regressor",
   forest: cls ? "Random Forest Classifier" : "Random Forest Regressor",
   ridge: "Ridge Regression",
-  dummy: cls ? "Baseline · majority class" : "Baseline · training mean",
+  dummy: cls
+    ? "Reference Baseline · majority class"
+    : "Reference Baseline · training mean",
 });
+export function algorithmName(key: string, objective?: string) {
+  if (!objective && key === "linear") return "Linear family";
+  return names(objective === "classification")[key] ?? "Unknown model";
+}
+export function recommendedIndex(
+  rows: { model: string; strategy: string }[],
+  recommended: string | null,
+  mode: string,
+) {
+  if (!recommended || recommended === "dummy") return "";
+  const i = rows.findIndex(
+    (r) => r.model === recommended && r.strategy === mode,
+  );
+  return i < 0 ? "" : String(i);
+}
 export const number = (v: number | undefined | null) =>
   v == null
     ? "Unavailable"
@@ -140,7 +157,61 @@ function Matrix({
     </div>
   );
 }
-function Results({ data }: { data: Run }) {
+export function ModelTable({
+  rows,
+  cls,
+  recommended,
+  mode,
+}: {
+  rows: {
+    model: string;
+    strategy: string;
+    summary: Record<string, { mean: number } | null>;
+  }[];
+  cls: boolean;
+  recommended?: string | null;
+  mode?: string;
+}) {
+  const keys = metrics(cls);
+  return (
+    <div className="overflow-auto">
+      <table className="model-table">
+        <caption>Mean across training folds</caption>
+        <thead>
+          <tr>
+            <th>Model</th>
+            <th>Preparation</th>
+            {keys.map((k) => (
+              <th key={k}>{labels[k]}</th>
+            ))}
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map((r) => {
+            const highlight =
+              !!recommended && r.model === recommended && r.strategy === mode;
+            return (
+              <tr
+                key={r.model + ":" + r.strategy}
+                className={highlight ? "recommended" : undefined}
+              >
+                <th>
+                  {names(cls)[r.model]}
+                  {highlight && <small className="block">Recommended</small>}
+                </th>
+                <td>{modes[r.strategy]}</td>
+                {keys.map((k) => (
+                  <td key={k}>{number(r.summary[k]?.mean)}</td>
+                ))}
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+function Results({ data, pending = false }: { data: Run; pending?: boolean }) {
   const cls =
     data.settings?.task === "classification" ||
     data.metrics?.accuracy != null ||
@@ -161,17 +232,52 @@ function Results({ data }: { data: Run }) {
             Test data previously inspected. Treat these results as exploratory.
           </p>
         )}
-        <p>
-          {keys
-            .map((k) => labels[k] + " " + number(data.metrics[k]))
-            .join(" · ")}
-        </p>
+        <div className="metric-cards">
+          {keys.map((k) => (
+            <div key={k}>
+              <span>{labels[k]} </span>
+              <b>{number(data.metrics[k])}</b>{" "}
+            </div>
+          ))}
+        </div>
         <Matrix item={data} />
       </section>
     );
   const metric = data.metric || (cls ? "f1" : "mae"),
     mode = data.options?.strategy ?? "selected";
-  const ranked = data.results.filter((c) => c.strategy === mode);
+  const lower = metric === "mae" || metric === "rmse";
+  const ordered = data.results
+    .map((r) => ({ ...r, model: r.model ?? data.model }))
+    .sort((a, b) => {
+      if (a.strategy !== b.strategy)
+        return a.strategy === mode
+          ? -1
+          : b.strategy === mode
+            ? 1
+            : a.strategy.localeCompare(b.strategy);
+      const x = a.summary[metric]?.mean,
+        y = b.summary[metric]?.mean;
+      return x == null
+        ? y == null
+          ? 0
+          : 1
+        : y == null
+          ? -1
+          : lower
+            ? x - y
+            : y - x;
+    });
+  const ranked = ordered.filter((c) => c.strategy === mode);
+  const best = ranked.find((c) => c.model === data.best)?.summary[metric]?.mean;
+  const baseline = ranked.find((c) => c.model === "dummy")?.summary[metric]
+    ?.mean;
+  const gain =
+    best != null && baseline != null
+      ? lower
+        ? baseline - best
+        : best - baseline
+      : null;
+
   const peak = Math.max(
     1e-10,
     ...ranked.map((r) => Math.abs(r.summary[metric]?.mean ?? 0)),
@@ -180,47 +286,76 @@ function Results({ data }: { data: Run }) {
     <div className="space-y-3">
       <h3>Cross-validation · version {data.version}</h3>
       {data.options && (
-        <p>
-          {data.settings?.target} · {data.training} training rows ·{" "}
-          {data.testing} reserved for testing · {data.split} split · seed{" "}
-          {data.settings?.seed} · {data.options.folds} folds
-        </p>
+        <details>
+          <summary>Evaluation settings</summary>
+          <p>
+            {data.settings?.target} · {data.training} training rows ·{" "}
+            {data.testing} reserved for testing · {data.split} split · seed{" "}
+            {data.settings?.seed} · {data.options.folds} folds
+          </p>
+        </details>
       )}
-      {data.best && (
+      <div className="result-summary">
+        <strong>
+          {data.recommended ? "Recommended model" : "Best observed mean"} ·{" "}
+          {data.best ? models[data.best] : "No complete score"}
+        </strong>
         <p>
-          <strong>
-            {data.recommended ? "Recommended model" : "Best observed mean"} ·{" "}
-            {models[data.best]}
-          </strong>{" "}
-          · {labels[metric]} · {modes[mode]}
+          {labels[metric]} {number(best)} · {modes[mode]}
         </p>
-      )}
-      <p>{data.reason}</p>
-      <div className="overflow-auto">
-        <table className="model-table">
-          <caption>Mean across training folds</caption>
-          <thead>
-            <tr>
-              <th>Model</th>
-              <th>Preparation</th>
-              {keys.map((k) => (
-                <th key={k}>{labels[k]}</th>
-              ))}
-            </tr>
-          </thead>
-          <tbody>
-            {data.results.map((r) => (
-              <tr key={r.model + r.strategy}>
-                <th>{models[r.model ?? data.model]}</th>
-                <td>{modes[r.strategy]}</td>
-                {keys.map((k) => (
-                  <td key={k}>{number(r.summary[k]?.mean)}</td>
-                ))}
-              </tr>
-            ))}
-          </tbody>
-        </table>
+        {metric === "mae" && best != null && (
+          <p>
+            Predictions were off by about {number(best)} target units on average
+            during cross-validation.
+          </p>
+        )}
+        {gain != null &&
+          baseline != null &&
+          data.best !== "dummy" &&
+          (gain > 0 ? (
+            <p>
+              {lower && baseline > 0
+                ? ((100 * gain) / baseline).toFixed(1) +
+                  "% lower " +
+                  labels[metric]
+                : cls
+                  ? number(gain * 100) +
+                    " percentage points higher " +
+                    labels[metric]
+                  : number(gain) + " higher " + labels[metric]}{" "}
+              than the Reference Baseline on average.
+            </p>
+          ) : (
+            <p>No improvement over the Reference Baseline.</p>
+          ))}
+        {!data.recommended && (
+          <p>
+            No clear recommendation.{" "}
+            {data.best === "dummy"
+              ? "The Reference Baseline matched or beat the other complete scores. Review your predictors before testing."
+              : "The evidence may be incomplete or the differences too small to rely on. Review the fold results."}
+          </p>
+        )}
+        {data.training < 100 && (
+          <p>Small training sample. Fold results can vary substantially.</p>
+        )}
+        {pending && (
+          <p>
+            Final testing pending. Review the folds and choose a pipeline before
+            inspecting reserved data.
+          </p>
+        )}
+        <details>
+          <summary>How was this assessed?</summary>
+          {data.reason}
+        </details>
       </div>
+      <ModelTable
+        rows={ordered}
+        cls={cls}
+        recommended={data.recommended}
+        mode={mode}
+      />
       <figure>
         <figcaption>
           {labels[metric]} ·{" "}
@@ -364,11 +499,16 @@ export function Experiments({
 } & Base) {
   const cls = config.task === "classification",
     models = names(cls);
+  const maxFolds = p.readiness.maxFolds ?? 5;
   const [selected, pick] = useState(["linear", "tree"]),
-    [folds, count] = useState(3),
+    [folds, count] = useState(maxFolds === 2 ? 2 : 3),
     [metric, measure] = useState(cls ? "f1" : "mae"),
     [strategy, prepare] = useState("selected"),
     [compare, toggle] = useState(false);
+  const [explicit, selectExplicit] = useState<{
+    model: string;
+    strategy: string;
+  }>();
   const [result, set] = useState<Run>(),
     [choice, choose] = useState(""),
     [final, finish] = useState<Run>(),
@@ -385,22 +525,32 @@ export function Experiments({
       ? "Preview and apply your plan first. An empty plan is allowed."
       : p.readiness.blockers.length
         ? p.readiness.blockers.join(". ")
-        : p.rows < 6
-          ? "At least six training rows are required."
+        : folds > maxFolds
+          ? "Choose fewer folds in Advanced evaluation."
           : !selected.length
             ? "Select a model to compare."
             : "";
+  if (!config.target)
+    return (
+      <article>
+        <h2>ML setup required</h2>
+        <p>
+          Choose a prediction target and train/test split in Edit setup before
+          comparing models.
+        </p>
+      </article>
+    );
   return (
     <article className="space-y-4">
-      <h2>Compare models</h2>
+      <h2>3 · Train and compare</h2>
       <p>
-        {config.task} · {config.target || "No target"} ·{" "}
-        {head ? "Version " + head : "Original"} · {p.readiness.strategy} ·{" "}
-        {folds} folds
+        Analysis · {head ? "Version " + head : "Original"} ·{" "}
+        {p.readiness.strategy} · {folds} folds
       </p>
       <p>
-        {p.rows} training ({number((p.rows * 100) / total)}%) · {p.heldOut} test
-        ({number((p.heldOut * 100) / total)}%) · {describe(version?.steps)}
+        {p.rows} training ({((p.rows * 100) / total).toFixed(1)}%) · {p.heldOut}{" "}
+        test ({((p.heldOut * 100) / total).toFixed(1)}%) ·{" "}
+        {describe(version?.steps)}
       </p>
       <p>
         Changing algorithms or folds keeps the same test rows. Confirm that
@@ -429,26 +579,44 @@ export function Experiments({
             ))}
         </div>
       </fieldset>
-      <div className="grid sm:grid-cols-2 gap-3">
-        <label>
-          Cross-validation folds
-          <select value={folds} onChange={(e) => count(+e.target.value)}>
-            {[2, 3, 4, 5].map((n) => (
-              <option key={n}>{n}</option>
-            ))}
-          </select>
-        </label>
-        <label>
-          Primary metric
-          <select value={metric} onChange={(e) => measure(e.target.value)}>
-            {metrics(cls).map((k) => (
-              <option key={k} value={k}>
-                {labels[k]}
-              </option>
-            ))}
-          </select>
-        </label>
-      </div>
+      <p>
+        {selected.some((k) => ["linear", "ridge"].includes(k))
+          ? "Scaling is optional. It can help when numeric inputs use very different units."
+          : "Decision trees and forests do not require scaling."}
+      </p>
+      <details>
+        <summary>
+          Advanced evaluation · {folds} folds · {labels[metric]}
+        </summary>
+        <div className="grid sm:grid-cols-2 gap-3">
+          <label>
+            Cross-validation folds
+            <select value={folds} onChange={(e) => count(+e.target.value)}>
+              {[2, 3, 4, 5].map((n) => (
+                <option key={n} disabled={n > maxFolds}>
+                  {n}
+                </option>
+              ))}
+            </select>
+          </label>
+          {maxFolds >= 2 && maxFolds < 5 && (
+            <p>
+              Your training classes, groups or dates support up to {maxFolds}{" "}
+              folds.
+            </p>
+          )}
+          <label>
+            Primary metric
+            <select value={metric} onChange={(e) => measure(e.target.value)}>
+              {metrics(cls).map((k) => (
+                <option key={k} value={k}>
+                  {labels[k]}
+                </option>
+              ))}
+            </select>
+          </label>
+        </div>
+      </details>
       <details>
         <summary>Compare preprocessing strategies</summary>
         <p>
@@ -526,7 +694,15 @@ export function Experiments({
             set(next);
             changed();
             remember(key);
-            choose("");
+            const prior = next.results.findIndex(
+              (c) =>
+                c.model === explicit?.model && c.strategy === explicit.strategy,
+            );
+            choose(
+              prior >= 0
+                ? String(prior)
+                : recommendedIndex(next.results, next.recommended, strategy),
+            );
             mark((await call<Log>("experiments", token)).tested);
           })
         }
@@ -541,7 +717,7 @@ export function Experiments({
       )}
       {result && !stale && (
         <>
-          <Results data={result} />
+          <Results data={result} pending={!final && !tested} />
           <button
             type="button"
             onClick={() =>
@@ -568,6 +744,15 @@ export function Experiments({
             <select
               value={choice}
               onChange={(e) => {
+                const chosen =
+                  e.target.value === ""
+                    ? undefined
+                    : result.results[Number(e.target.value)];
+                selectExplicit(
+                  chosen
+                    ? { model: chosen.model, strategy: chosen.strategy }
+                    : undefined,
+                );
                 choose(e.target.value);
                 finish(undefined);
               }}
@@ -580,6 +765,15 @@ export function Experiments({
               ))}
             </select>
           </label>
+          {choice && (
+            <p>
+              Selected · {models[result.results[+choice].model]} ·{" "}
+              {modes[result.results[+choice].strategy]}.{" "}
+              {result.results[+choice].model === "dummy"
+                ? "This reference ignores the predictors. Choose a predictive model to evaluate learned relationships."
+                : "The selected algorithm and preparation will be refitted on the training rows."}
+            </p>
+          )}
           <button
             type="button"
             disabled={!choice}
@@ -621,8 +815,15 @@ export function History({
   history,
   head,
   sourceRows,
+  setup,
+  restore,
   visit,
-}: { sourceRows: number; visit: (i: number) => void } & Base) {
+}: {
+  setup: () => void;
+  restore: (n: number) => void;
+  sourceRows: number;
+  visit: (i: number) => void;
+} & Base) {
   const [data, set] = useState<Log>(),
     [error, fail] = useState(""),
     [page, move] = useState(0);
@@ -680,50 +881,143 @@ export function History({
       )}
       {history.map((v) => {
         const runs = data?.runs.filter((r) => r.version === v.version) ?? [];
+        const done = data?.evaluated.includes(v.version) || runs.length > 0;
+        const explore = !v.settings?.target;
+        const cv = runs.find((r) => r.stage === "evaluation");
+        const state = done
+          ? "Models evaluated"
+          : explore
+            ? "ML setup required"
+            : !v.preparation
+              ? "Review saved setup"
+              : v.preparation.blockers.length
+                ? "Preparation required"
+                : v.preparation.warnings
+                  ? "Review recommended"
+                  : "Ready to train";
         return (
           <details key={v.version}>
             <summary>
               Version {v.version}
-              {head === v.version ? " · active" : ""} · {v.rows} rows ·{" "}
-              {runs.length
-                ? "Evaluated"
-                : data
-                  ? "No results on this page"
-                  : "Loading"}
+              {head === v.version ? " · active" : ""} ·{" "}
+              {explore ? "Exploration" : v.settings?.task} · {v.rows} rows ·{" "}
+              {data ? state : "Checking history"}
             </summary>
             <p>
-              {new Date(v.created * 1000).toLocaleString()} ·{" "}
-              {describe(v.steps)}
+              {new Date(v.created * 1000).toLocaleString()} · Quality{" "}
+              {v.initialScore ?? "unknown"} → {v.score}/100 · {v.affected}{" "}
+              affected rows
             </p>
             <p>
-              {v.settings?.task} · {v.settings?.target} · seed{" "}
-              {v.settings?.seed} · training {v.trainingRows ?? "unknown"} →{" "}
-              {v.rows} · test {v.testingRows ?? "unknown"} · columns{" "}
-              {Object.keys(v.input ?? {}).length} →{" "}
-              {Object.keys(v.output ?? {}).length} · {v.affected} affected rows
-              · quality {v.initialScore ?? "unknown"} → {v.score}
+              Columns {Object.keys(v.input ?? {}).length} →{" "}
+              {Object.keys(v.output ?? {}).length}. Source · original upload.
+              Previous selection · {v.parent ? "v" + v.parent : "original"}.
             </p>
-            <p>
-              Recipe source · original upload. Previous selection ·{" "}
-              {v.parent ? "v" + v.parent : "original"}.{" "}
-              {v.settings?.group
-                ? "Grouped by " + v.settings.group
-                : v.settings?.time
-                  ? "Chronological by " + v.settings.time
-                  : ""}
-            </p>
-            <button type="button" onClick={() => visit(4)}>
-              Compare or download
-            </button>{" "}
-            {head === v.version && (
-              <button type="button" onClick={() => visit(7)}>
-                Run experiment
+            <ol>
+              {v.steps.map((step, i) => (
+                <li key={JSON.stringify(step)}>
+                  {i + 1}. {describe([step])}
+                </li>
+              ))}
+            </ol>
+            {!explore && (
+              <p>
+                Target · {v.settings?.target} · {v.trainingRows ?? "Unknown"}{" "}
+                training → {v.rows} processed · {v.testingRows ?? "unknown"}{" "}
+                test ·{" "}
+                {v.settings?.group
+                  ? "Grouped by " + v.settings.group
+                  : v.settings?.time
+                    ? "Chronological by " + v.settings.time
+                    : v.settings?.shuffle === false
+                      ? "Ordered"
+                      : v.settings?.stratify &&
+                          v.settings.task === "classification"
+                        ? "Stratified"
+                        : "Random"}{" "}
+                · seed {v.settings?.seed}
+              </p>
+            )}
+            {data && !done && <p>No experiments run yet.</p>}
+            {done && !runs.length && (
+              <p>
+                Results are outside this page. Browse saved pages or check the
+                guest history limit.
+              </p>
+            )}
+            {cv && (
+              <p>
+                Cross-validation ·{" "}
+                {cv.recommended
+                  ? "Recommended " +
+                    algorithmName(cv.recommended, cv.settings?.task)
+                  : "No clear winner"}{" "}
+                {cv.best &&
+                  cv.metric &&
+                  " · Best " +
+                    labels[cv.metric] +
+                    " " +
+                    number(
+                      cv.results.find(
+                        (c) =>
+                          c.model === cv.best &&
+                          c.strategy === cv.options?.strategy,
+                      )?.summary[cv.metric]?.mean,
+                    )}
+              </p>
+            )}
+            {!done && (
+              <ul>
+                {explore ? (
+                  <>
+                    <li>Select a prediction target.</li>
+                    <li>Reserve test rows.</li>
+                    <li>Refit compatible steps on training data.</li>
+                  </>
+                ) : v.preparation?.blockers.length ? (
+                  v.preparation.blockers
+                    .slice(0, 3)
+                    .map((b) => <li key={b}>{b}</li>)
+                ) : (
+                  <>
+                    <li>Review predictor availability and the split.</li>
+                    {v.preparation?.automatic && (
+                      <li>Check automatic filling and encoding.</li>
+                    )}
+                    <li>Choose compatible models to compare.</li>
+                  </>
+                )}
+              </ul>
+            )}
+            {head === v.version ? (
+              <>
+                <button type="button" onClick={() => visit(4)}>
+                  Compare or download
+                </button>{" "}
+                <button
+                  type="button"
+                  onClick={
+                    explore
+                      ? setup
+                      : () => visit(v.preparation?.blockers.length ? 5 : 7)
+                  }
+                >
+                  {explore
+                    ? "Prepare for ML"
+                    : v.preparation?.blockers.length
+                      ? "Review preparation"
+                      : "Run experiment"}
+                </button>
+              </>
+            ) : (
+              <button type="button" onClick={() => restore(v.version)}>
+                Restore v{v.version} to continue
               </button>
             )}
             {runs.map((r) => (
               <details key={r.run ?? r.created}>
                 <summary>
-                  {new Date(r.created * 1000).toLocaleString()} ·{" "}
+                  {new Date(r.created * 1000).toLocaleString()} · View results ·{" "}
                   {r.stage === "final" ? "Test evaluation" : "Cross-validation"}{" "}
                   {r.best &&
                     names(r.settings?.task === "classification")[r.best]}
@@ -734,16 +1028,20 @@ export function History({
           </details>
         );
       })}
-      <button type="button" disabled={!page} onClick={() => move(page - 1)}>
-        Newer results
-      </button>{" "}
-      <button
-        type="button"
-        disabled={data?.runs.length !== 10}
-        onClick={() => move(page + 1)}
-      >
-        Older results
-      </button>
+      {(page > 0 || data?.more) && (
+        <>
+          <button type="button" disabled={!page} onClick={() => move(page - 1)}>
+            Newer results
+          </button>{" "}
+          <button
+            type="button"
+            disabled={!data?.more}
+            onClick={() => move(page + 1)}
+          >
+            Older results
+          </button>
+        </>
+      )}
     </article>
   );
 }
