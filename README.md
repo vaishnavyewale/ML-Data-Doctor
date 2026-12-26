@@ -1,6 +1,36 @@
 # ML Data Doctor
 
-A local, explainable workspace for preparing tabular data for machine learning. A missing age might indicate a skipped survey question. A repeated purchase might be real. The application shows evidence, recommends options and waits for you to choose.
+Profile tabular data, investigate quality issues and compare machine learning models in one local workspace. Inspect each proposed change before saving a version. Keep the original upload and a record of the steps used to train each model.
+
+[Local installation](#run-the-full-application-on-windows) · [Walkthrough](#a-five-minute-walkthrough) · [Architecture](#architecture-and-capabilities) · [Documentation](#guides)
+
+## Live Demo
+
+**Public link pending approval.** [Preview the static demo locally](#static-sample-demonstration) or see the screenshots below. The browser reads precomputed results from the same Python engine as the full application. No account or backend is required to explore the built site.
+
+| Synthetic sample | Try this |
+| --- | --- |
+| Employee records | Zoom in on the salary distribution. See why the cleaning recipe preserves the extreme value, then compare experience predictions. |
+| E-commerce orders | Compare department labels before and after cleaning. Investigate why two classifiers tie on the sales channel. |
+| Student performance | Inspect missing attendance, then compare prediction errors against a training-mean baseline. |
+
+Each sample includes original and cleaned CSVs plus quality, readiness and evaluation PDFs. The demo offers fixed examples. Use the full application for personal files, custom recipes, training and final test evaluation.
+
+![Employee dashboard with a quality score, six missing cells and two extra duplicate rows](docs/screenshots/demo-sample.png)
+
+<details>
+<summary>See the model comparison and interactive fold scores in dark mode</summary>
+
+![Decision tree and linear regression compared with a reference predictor on the same training folds](docs/screenshots/demo-comparison.png)
+
+</details>
+
+## Features
+
+- **Explore** missing values, duplicates, extreme observations and relationships between features.
+- **Prepare** data with protected identifiers, editable steps, previews and reversible versions.
+- **Evaluate** classification and regression pipelines with fold-specific fitting, a reference baseline and a separate reserved test.
+- **Review and share** validation rules, distribution changes, reports and reproducible preprocessing exports.
 
 ## Run the full application on Windows
 
@@ -88,6 +118,10 @@ flowchart LR
   RQ --> Engine
   Prometheus --> API
   Grafana --> Prometheus
+  Samples[Synthetic CSVs] --> Generator[Offline demo build]
+  Engine --> Generator
+  Generator --> Static[Static site and reports]
+  Static --> Visitor[Demo browser]
 ```
 
 The Python package lives in `src/ml_data_doctor`. Start with `api.py` for routes, `library.py` for reconstruction and `preprocessing/engine.py` for training and replay. The React workspace and browser tests live in `frontend`. See `tests` for synthetic cases, `migrations` for SQL revisions, `ops` for monitoring and `scripts` for operational checks.
@@ -150,25 +184,16 @@ See the [recovery guide](docs/RECOVERY.md) and [release checklist](docs/REQUIREM
 
 ## Static sample demonstration
 
-Build with the existing development environment from the repository root. Use a fresh output folder for each run. The demo includes only three synthetic datasets and their precomputed Python results. It has no upload service, account system or live model execution.
+From a provisioned [development checkout](#develop-without-docker-on-windows-11) with Playwright Chromium, run the following in PowerShell. The build uses a fresh folder and does not start Docker or the local API.
 
 ~~~powershell
-$out = Join-Path $env:TEMP ("doctor-public-" + [guid]::NewGuid())
-Push-Location frontend
-.\node_modules\.bin\vite.cmd build demo --outDir $out
-Pop-Location
-$env:PYTHONPATH = 'src'
-& "$HOME/.venvs/ml-data-doctor/Scripts/python.exe" scripts/demo_data.py $out
-node frontend/demo/check.mjs $out
+$out = Join-Path $env:TEMP ("doctor-vercel-" + [guid]::NewGuid())
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\build-demo.ps1 -Output $out -Verify
+if ($LASTEXITCODE) { throw "Demo verification failed" }
+& "$HOME/.venvs/ml-data-doctor/Scripts/python.exe" -m http.server 18762 --bind 127.0.0.1 --directory "$out\public"
 ~~~
 
-The browser check requires the existing Playwright Chromium installation. Only the generated folder is a static hosting candidate. Inspect it before any publication. The repository link may still point to an earlier revision until the owner approves synchronization.
-
-To review a generated demo locally, leave this command running and open http://127.0.0.1:18762 in a browser. Use an unused port. Serve only the generated folder. Stop with Ctrl+C.
-
-~~~powershell
-& "$HOME/.venvs/ml-data-doctor/Scripts/python.exe" -m http.server 18762 --bind 127.0.0.1 --directory $out
-~~~
+Open [the local demo](http://127.0.0.1:18762) and stop with Ctrl+C. The static site lives in `public/` inside the generated folder. Its sibling `vercel.json` carries the proposed hosting configuration. See [demo generation, testing and hosting boundaries](docs/STATIC_DEMO.md). The build performs no deployment.
 
 ## Manual review checklist
 
