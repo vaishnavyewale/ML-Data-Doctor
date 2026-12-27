@@ -22,7 +22,9 @@ Follow the [PowerShell build and preview](../README.md#static-sample-demonstrati
 
 The verifier checks an exact file list, common private data markers, approved URL hosts, the content security policy, navigation, refresh, chart controls, fold means, console errors and downloaded bytes. Browser screenshots go to a separate temporary directory. The scan complements review of the sources and generated content. Recheck the bundle whenever either changes.
 
-## Proposed deployment, pending owner approval
+## Public deployment
+
+The [live demo](https://ml-data-doctor.vercel.app/) uses the isolated static build from `4d06076`. On 27 December 2026, anonymous HTTPS checks matched all 21 public files to the reviewed build. Desktop and mobile Chromium passed all five views, both themes and all 15 downloads.
 
 Use a personal, non-commercial portfolio project on [Vercel Hobby](https://vercel.com/docs/plans/hobby) under the [applicable terms](https://vercel.com/legal/terms). Use the included Vercel domain. Stay within free usage limits and pause if the free plan is unavailable. No billing setup, add-ons, custom domain, Pro trial or external data store is needed for this design.
 
@@ -33,7 +35,7 @@ Use a personal, non-commercial portfolio project on [Vercel Hobby](https://verce
 | Install and build commands | Empty. The local script prepares the files. |
 | Output directory | `public` |
 | Environment variables and functions | None |
-| Access | Public read-only demo after approval |
+| Access | Public read-only demo |
 | Entry point | `/` with relative hashed assets and same-origin `samples/` files |
 | Routing | Query parameters, for example `/?sample=commerce&view=ml`. No rewrite needed. |
 
@@ -41,4 +43,4 @@ The [configuration template](../frontend/demo/vercel.json) uses [Vercel project 
 
 Only the generated project folder is intended for deployment. Keep the repository, local configuration, credentials, backend, volumes and developer files outside that folder. GitHub synchronization is separate from hosting. Updating the repository alone will not refresh this static deployment.
 
-After approval, verify the exact reviewed artifact and publish only that folder. Check anonymous access in a private browser, HTTPS, response headers, refresh on the query URL, theme switching, the three samples and the downloads. Add the verified URL to the README Live Demo section after it is available. Keep the last verified static bundle for rollback.
+For future updates, verify the approved artifact and publish only the generated folder. Check anonymous access in a private browser, HTTPS, response headers, refresh on the query URL, theme switching, the three samples and the downloads. Keep the last verified static bundle for rollback.

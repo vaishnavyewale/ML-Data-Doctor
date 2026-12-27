@@ -6,7 +6,9 @@ Profile tabular data, investigate quality issues and compare machine learning mo
 
 ## Live Demo
 
-**Public link pending approval.** [Preview the static demo locally](#static-sample-demonstration) or see the screenshots below. The browser reads precomputed results from the same Python engine as the full application. No account or backend is required to explore the built site.
+**[Open the interactive ML Data Doctor demo](https://ml-data-doctor.vercel.app/)** · [Preview locally](#static-sample-demonstration)
+
+Explore three synthetic datasets without signing in or installing anything. Switch between distributions, review cleaning decisions and inspect model scores. The browser displays results precomputed by the same Python engine as the full application.
 
 | Synthetic sample | Try this |
 | --- | --- |
@@ -193,7 +195,7 @@ if ($LASTEXITCODE) { throw "Demo verification failed" }
 & "$HOME/.venvs/ml-data-doctor/Scripts/python.exe" -m http.server 18762 --bind 127.0.0.1 --directory "$out\public"
 ~~~
 
-Open [the local demo](http://127.0.0.1:18762) and stop with Ctrl+C. The static site lives in `public/` inside the generated folder. Its sibling `vercel.json` carries the proposed hosting configuration. See [demo generation, testing and hosting boundaries](docs/STATIC_DEMO.md). The build performs no deployment.
+Open [the local demo](http://127.0.0.1:18762) and stop with Ctrl+C. The static site lives in `public/` inside the generated folder. Its sibling `vercel.json` carries the static hosting configuration. See [demo generation, testing and hosting boundaries](docs/STATIC_DEMO.md). The build performs no deployment.
 
 ## Manual review checklist
 
